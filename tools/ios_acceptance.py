@@ -14,14 +14,13 @@ from urllib.error import HTTPError
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from review_pty import run_review
-
 SERVER = "http://127.0.0.1:4723"
 BUNDLE = "com.example.pocketdive.iosfixture"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pocket_dive import frame_from, ocr, norm
 from locator import label_hits
+from tools.review_pty import run_review
 
 
 def request(route, body=None, method=None, timeout=12):
@@ -50,11 +49,17 @@ def jpeg_parts(response):
     # WDA includes the delimiter prefix in its boundary parameter.
     markers = {b"--" + wire, wire} if wire.startswith(b"--") else {b"--" + wire}
     while True:
-        line = response.readline(256).strip()
-        if not line:
-            line = response.readline(256).strip()
+        # WDA 11.4.1 writes CRLF CRLF after each JPEG; standard senders
+        # only need one separator. EOF is not a separator.
+        for _ in range(3):
+            raw = response.readline(256)
+            if not raw:
+                raise RuntimeError("MJPEG connection ended before the next frame")
+            if raw not in {b"\r\n", b"\n"}:
+                break
+        line = raw.strip()
         if line not in markers:
-            raise RuntimeError(f"MJPEG ended or sent an unexpected boundary: {line[:120]!r}")
+            raise RuntimeError(f"MJPEG sent an unexpected boundary: {line[:120]!r}")
         headers = {}
         for _ in range(12):
             line = response.readline(1024)
