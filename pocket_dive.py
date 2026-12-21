@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 import urllib.request
 import zlib
 
-from locator import REGIONS, icon_hit, in_region, normalize, target_from_task, text_hits
+from locator import (REGIONS, corroborated_sparse_hits, icon_hit, in_region, label_hits,
+                     normalize, target_from_task)
 from omni_client import locate_icon, parse_url
 
 MAX_PIXELS = 10_000_000
@@ -60,8 +61,9 @@ def norm(px, length):
     return min(999, max(0, round(px * 999 / max(1, length - 1))))
 
 
-def ocr(frame, language):
-    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, "tsv"],
+def ocr(frame, language, psm=None):
+    options = ["--psm", str(psm)] if psm is not None else []
+    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, *options, "tsv"],
                             input=frame.ppm(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=12, check=True)
     tokens = []
@@ -74,13 +76,27 @@ def ocr(frame, language):
             confidence = float(fields[10])
         except ValueError:
             continue
-        if confidence >= 35:
+        if confidence >= 0:
             tokens.append({"text": fields[11].strip()[:120], "confidence": round(confidence, 2),
                            "line": fields[1:5], "word_number": int(fields[5]), "box": [x,y,w,h], "center": [
                 norm(x + w / 2, frame.width), norm(y + h / 2, frame.height)]})
         if len(tokens) == 100:
             break
     return tokens
+
+
+def locate_text_on_frame(frame, args, words):
+    region = getattr(args, "target_region", None)
+    def point(x,y):
+        return norm(x,frame.width), norm(y,frame.height)
+    primary = label_hits(args.target_text, words, point, region=region)
+    if primary or not args.target_text:
+        return primary
+    try:
+        sparse = ocr(frame, args.lang, psm=11)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return corroborated_sparse_hits(args.target_text, words, sparse, point, region)
 
 
 def validate_action(raw):
@@ -118,11 +134,14 @@ def endpoint(value):
     return value.rstrip("/") + "/chat/completions"
 
 
-def resolve_target(action, words):
+def resolve_target(action, words, frame=None):
     if action["action"] != "tap_text":
         return action
-    key = action["text"].casefold()
-    matches = [word["center"] for word in words if word["text"].casefold() == key]
+    if frame is None:
+        key = action["text"].casefold()
+        matches = [word["center"] for word in words if word["text"].casefold() == key]
+    else:
+        matches = label_hits(action["text"], words, lambda x,y: (norm(x,frame.width),norm(y,frame.height)))
     if len(matches) != 1:
         raise ValueError("OCR target missing or ambiguous; nothing was applied")
     x, y = matches[0]
@@ -259,19 +278,24 @@ def decoder(source, live):
 
 
 def observe(args, device, frame, prepare_ocr_review=None):
+    ocr_available = True
     try:
         words = ocr(frame, args.lang)
     except (OSError, subprocess.SubprocessError):
         if not args.model:
             raise
         words = []
+        ocr_available = False
         print("OCR unavailable; trying VLM fallback", file=sys.stderr)
     if device:
         device.assert_foreground()
     def point(x, y):
         return norm(x, frame.width), norm(y, frame.height)
     region = getattr(args, "target_region", None)
-    matches = [p for p in text_hits(args.target_text, words, point) if in_region(*p, region)]
+    matches = locate_text_on_frame(frame, args, words) if ocr_available else []
+    if len(matches) > 1:
+        print(json.dumps({"action": "stop", "reason": "target is ambiguous"}), flush=True)
+        return {"action": "stop"}
     action = None
     method = None
     if len(matches) == 1:
@@ -295,14 +319,14 @@ def observe(args, device, frame, prepare_ocr_review=None):
             if args.target_text:
                 print(json.dumps({"action": "stop", "reason": "target missing or ambiguous"}), flush=True)
                 return {"action": "stop"}
-            print(json.dumps({"ocr_words": len(words)}, ensure_ascii=False), flush=True)
+            print(json.dumps({"ocr_words": sum(w["confidence"] >= 35 for w in words)}, ensure_ascii=False), flush=True)
             return None
         wire_words = [{"text": word["text"], "center": word["center"]} for word in words]
         goal = args.task if not args.target_text else f"Tap this exact target once: {args.target_text!r}"
         if region:
             goal += f" The operator explicitly specified the {region} quadrant."
         action = resolve_target(think(frame, wire_words, goal, args.model, args.endpoint,
-                                      args.structured_json), words)
+                                      args.structured_json), words, frame)
         if region and (action["action"] == "swipe" or
                        (action["action"] == "tap" and not in_region(action["x"], action["y"], region))):
             raise ValueError("VLM gesture does not match the explicit target region; nothing was applied")
@@ -440,7 +464,7 @@ def verify_tap(args, device, before, next_frame):
     def point(x, y):
         return norm(x, before.width), norm(y, before.height)
 
-    if text_hits(expected, ocr(before, args.lang), point, confidence_floor=35):
+    if label_hits(expected, ocr(before, args.lang), point, confidence_floor=35):
         raise RuntimeError("verification label was already visible; nothing was applied")
 
     def verify(before_seq=None):
@@ -454,8 +478,9 @@ def verify_tap(args, device, before, next_frame):
                 raise RuntimeError("display changed after tap; outcome unverified, not retried")
             words = ocr(frame, args.lang)
             device.assert_foreground()
-            if (len(text_hits(expected, words, point)) == 1 and
-                    not text_hits(args.target_text, words, point, confidence_floor=35)):
+            if (len(label_hits(expected, words, point)) == 1 and
+                    not label_hits(args.target_text, words, point, confidence_floor=35,
+                                   region=getattr(args, "target_region", None))):
                 if getattr(args, "trace", None):
                     args.trace.frame("video-verified", frame)
                 print(json.dumps({"verified": True, "method": "ocr", "post_tap_frames": count}), flush=True)
@@ -489,11 +514,7 @@ def lossless_ocr_baseline(args, device, video, action):
         args.trace.frame("native-before", still)
     if not codec_agrees(video, still):
         raise RuntimeError("video and current screen disagree; nothing was applied")
-    def point(x, y):
-        return norm(x, still.width), norm(y, still.height)
-    region = getattr(args, "target_region", None)
-    matches = [p for p in text_hits(args.target_text, ocr(still, args.lang), point)
-               if in_region(*p, region)]
+    matches = locate_text_on_frame(still, args, ocr(still, args.lang))
     if (len(matches) != 1 or abs(matches[0][0] - action["x"]) * still.width > 12000 or
             abs(matches[0][1] - action["y"]) * still.height > 12000):
         raise RuntimeError("OCR target changed in the current screen; nothing was applied")

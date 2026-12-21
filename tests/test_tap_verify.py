@@ -42,8 +42,12 @@ class VerifyTapTest(unittest.TestCase):
             adb.write_text(FAKE_ADB)
             adb.chmod(0o700)
             for name in ("ENABLE", "DONE", "BOTH"):
-                text = name if name != "BOTH" else "ENABLE DONE"
-                flt = f"color=white:size=320x480,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='{text}':fontsize=42:fontcolor=black:x=12:y=200"
+                font = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+                text = name if name != "BOTH" else "ENABLE"
+                draw = f"drawtext=fontfile={font}:fontsize=42:fontcolor=black:x=12"
+                flt = f"color=white:size=320x480,{draw}:text='{text}':y=200"
+                if name == "BOTH":
+                    flt += f",{draw}:text='DONE':y=310"
                 subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", flt, "-frames:v", "1",
                                 "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", str(folder / name)], check=True)
             (folder / "CHANGED").write_bytes((folder / "ENABLE").read_bytes()[:-1] + b"\x00")

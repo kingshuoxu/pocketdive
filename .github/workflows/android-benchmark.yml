@@ -8,10 +8,27 @@ permissions:
   contents: read
 jobs:
   emulator:
+    name: ${{ matrix.engine }} / ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: candidate
+            suite: development
+          - engine: candidate
+            suite: holdout
+          - engine: baseline
+            suite: holdout
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.engine == 'baseline'
+        with:
+          ref: a86720ab0123f033a54598e61cbc551f64ee71d0
+          path: baseline-engine
+          persist-credentials: false
       - name: Set isolated Android paths
         shell: bash
         run: |
@@ -29,6 +46,9 @@ jobs:
           bash tools/bootstrap_ci_android.sh
           echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
       - name: Measure OCR and scripted routes on an isolated emulator
+        env:
+          BENCH_ENGINE: ${{ matrix.engine }}
+          BENCH_SUITE: ${{ matrix.suite }}
         shell: bash
         run: |
           set -euo pipefail
@@ -45,7 +65,9 @@ jobs:
           adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
           adb -s emulator-5554 shell wm dismiss-keyguard
           adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
-          python3 tools/android_benchmark.py --serial emulator-5554 --output "$RUNNER_TEMP/pocket-bench"
+          cli=pocket_dive.py
+          if [[ "$BENCH_ENGINE" == baseline ]]; then cli=baseline-engine/pocket_dive.py; fi
+          python3 tools/android_benchmark.py --serial emulator-5554 --output "$RUNNER_TEMP/pocket-bench" --suite "$BENCH_SUITE" --cli "$cli"
       - name: Print emulator failure diagnostics
         if: failure()
         shell: bash

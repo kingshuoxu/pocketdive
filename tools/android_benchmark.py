@@ -12,6 +12,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from benchmark_cases import singles, routes
+from benchmark_holdout import unseen_singles, unseen_routes
 from review_pty import run_review
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--suite", choices=("development", "holdout"), default="development")
+    parser.add_argument("--cli", type=Path, default=ROOT / "pocket_dive.py")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("Dedicated emulator required")
@@ -94,6 +97,18 @@ def main():
             raise RuntimeError("fixture failed to render")
         time.sleep(.4)
 
+    def diagnose(language):
+        # Development-only, synthetic app pixels. Never use this bypass to click.
+        snap = subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"], timeout=12)
+        result = subprocess.check_output(["tesseract","stdin","stdout","-l",language,"--psm","11","tsv"],
+                                         input=snap, stderr=subprocess.DEVNULL, timeout=12)
+        words = []
+        for line in result.decode("utf-8",errors="replace").splitlines():
+            cols = line.split("\t",11)
+            if len(cols) == 12 and cols[0] == "5" and cols[11].strip():
+                words.append([cols[11][:50],cols[10]])
+        return words[:20]
+
     def scenario(name, family, pages, steps):
         records = []
         overall_start = time.monotonic()
@@ -103,7 +118,7 @@ def main():
             return {"id":name,"family":family,"steps":[],"planned":len(steps),
                     "complete":False,"error":str(error)}
         for idx, step in enumerate(steps):
-            command = [sys.executable, str(ROOT / "pocket_dive.py"), "--serial", args.serial,
+            command = [sys.executable, str(args.cli.resolve()), "--serial", args.serial,
                        "--package", PACKAGE, "--target-text", step.target, "--apply", "--lang", step.language]
             if step.region:
                 command += ["--target-region", step.region]
@@ -129,6 +144,13 @@ def main():
                 records.append({"status":"unverified","error":str(error)})
                 break
             if grade_name not in {"correct_tap_verified", "correct_abstention"}:
+                if args.suite == "development":
+                    records[-1]["cli_failure"] = next((s for s in reversed(transcript.splitlines())
+                                                        if "Stopped:" in s or '"action": "stop"' in s), "")[-300:]
+                    try:
+                        records[-1]["diagnostic_words"] = diagnose(step.language)
+                    except (OSError, subprocess.SubprocessError):
+                        records[-1]["diagnostic_words"] = []
                 break
         return {"id":name,"family":family,"steps":records,"planned":len(steps),
                 "complete":len(records) == len(steps) and all(
@@ -136,7 +158,8 @@ def main():
                 "elapsed_ms":round((time.monotonic()-overall_start)*1000)}
 
     results = []
-    for case in [*singles(), *routes()]:
+    corpus = [*unseen_singles(), *unseen_routes()] if args.suite == "holdout" else [*singles(), *routes()]
+    for case in corpus:
         result = scenario(*case)
         results.append(result)
         print("BENCH_CASE " + json.dumps(result, ensure_ascii=False), flush=True)
@@ -144,14 +167,20 @@ def main():
     route = [x for x in results if x["family"] == "scripted_route"]
     counts = Counter(c["steps"][0]["status"] if c["steps"] else "unverified" for c in single)
     timing = [s["duration_ms"] for c in single for s in c["steps"] if s["status"] == "correct_tap_verified"]
-    summary = {"single_total":len(single),"single_counts":dict(counts),
+    positive_ids = {x[0] for x in corpus if x[1] != "scripted_route" and x[3][0].expected_slot is not None}
+    summary = {"suite":args.suite,"single_total":len(single),"single_counts":dict(counts),
                "single_correct":sum(c["complete"] for c in single),
+               "eligible_total":len(positive_ids),
+               "eligible_verified":sum(c["complete"] and c["id"] in positive_ids for c in single),
                "single_median_cli_ms":round(median(timing)) if timing else None,
                "single_p90_cli_ms":round(quantiles(timing,n=10,method="inclusive")[8]) if len(timing)>1 else None,
                "route_total":len(route),"route_complete":sum(c["complete"] for c in route),
                "route_verified_steps":sum(s["status"]=="correct_tap_verified" for c in route for s in c["steps"]),
                "route_planned_steps":sum(c["planned"] for c in route),
                "route_wrong_taps":sum(s["status"]=="wrong_tap" for c in route for s in c["steps"])}
+    if args.suite == "holdout":
+        summary["acceptance"] = (summary["single_correct"] >= 36 and summary["eligible_verified"] >= 26
+                                 and counts["wrong_tap"] == 0 and summary["route_wrong_taps"] == 0)
     (args.output / "results.json").write_text(json.dumps({"summary":summary,"cases":results}, ensure_ascii=False, indent=2))
     print("BENCH_SUMMARY " + json.dumps(summary), flush=True)
     if not any(x["steps"] for x in results):

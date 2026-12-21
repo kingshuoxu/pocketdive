@@ -1,5 +1,6 @@
 """Deterministic locator. No model or network calls live in this module."""
 from collections import defaultdict
+from dataclasses import dataclass
 import re
 import unicodedata
 
@@ -50,6 +51,88 @@ def text_hits(target, words, normalize_point, confidence_floor=80):
                 if not goal.startswith(text if cjk else text + " "):
                     break
     return matches
+
+
+@dataclass(frozen=True)
+class OcrLabel:
+    text: str
+    box: tuple
+    confidence: float
+
+    def center(self, point):
+        x, y, w, h = self.box
+        return point(x + w / 2, y + h / 2)
+
+
+def label_key(text):
+    value = normalize(text)
+    # Tesseract may emit separate tokens for adjacent Han characters.
+    return re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", value)
+
+
+def ocr_labels(words):
+    """Group nearby words on the same visual baseline, even across TSV blocks."""
+    rows = []
+    for word in sorted(words, key=lambda w: (w["box"][1] + w["box"][3] / 2, w["box"][0])):
+        x, y, width, height = word["box"]
+        if width <= 0 or height <= 0:
+            continue
+        middle = y + height / 2
+        row = next((items for center, size, items in rows
+                    if abs(center-middle) <= .40 * min(size,height)), None)
+        if row is None:
+            row = []
+            rows.append((middle,height,row))
+        row.append(word)
+
+    def collapse(words):
+        boxes = [w["box"] for w in words]
+        left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        right, bottom = max(b[0]+b[2] for b in boxes), max(b[1]+b[3] for b in boxes)
+        return OcrLabel(label_key(" ".join(w["text"] for w in words)),
+                        (left,top,right-left,bottom-top), min(w.get("confidence",0) for w in words))
+
+    for _, _, line in rows:
+        group = []
+        for word in sorted(line,key=lambda w:w["box"][0]):
+            if group:
+                px, _, pw, ph = group[-1]["box"]
+                nx, _, _, nh = word["box"]
+                if nx - (px + pw) > max(6, 1.12*min(ph,nh)):
+                    yield collapse(group)
+                    group = []
+            group.append(word)
+        if group:
+            yield collapse(group)
+
+
+def label_hits(target, words, point, confidence_floor=80, region=None):
+    key = label_key(target or "")
+    return [label.center(point) for label in ocr_labels(words)
+            if key and label.text == key and label.confidence >= confidence_floor
+            and in_region(*label.center(point),region)]
+
+
+def boxes_overlap(a, b):
+    left, top = max(a[0],b[0]), max(a[1],b[1])
+    right, bottom = min(a[0]+a[2],b[0]+b[2]), min(a[1]+a[3],b[1]+b[3])
+    return max(0,right-left)*max(0,bottom-top)
+
+
+def corroborated_sparse_hits(target, words, sparse_words, point, region=None):
+    key = label_key(target or "")
+    primary = list(ocr_labels(words))
+    hits = [x for x in ocr_labels(sparse_words)
+            if key and x.text == key and x.confidence >= 80 and in_region(*x.center(point),region)]
+    if len(hits) != 1:
+        return [hit.center(point) for hit in hits]
+    hit = hits[0]
+    # A different complete, confident reading in the same place is not a license
+    # to press a substring or to guess at a different numeral.
+    if any(x.text != key and x.confidence >= 80 and boxes_overlap(hit.box,x.box) >= .4*hit.box[2]*hit.box[3]
+           for x in primary):
+        return []
+    return [hit.center(point)]
 
 
 def icon_hit(frame, path, threshold=.92, gap=.065):

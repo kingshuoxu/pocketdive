@@ -22,3 +22,9 @@ To rerun, dispatch **Android OCR benchmark** on a standard Linux runner.
 Per-case records and the summary are in the run log. A benchmark records
 outcomes rather than enforcing an accuracy threshold; a green job alone does
 not imply all scenarios succeeded.
+
+The evaluation workflow now runs the original development set and an independent
+[frozen holdout](ocr-holdout-v1.md). On the holdout it compares the previous CLI
+and candidate on the same fixture specs in separate standard KVM jobs. Raw
+holdout cases must not be edited in response to the result; persist a new
+holdout for future iterations if the v1 results are used to guide tuning.
