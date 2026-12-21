@@ -1,0 +1,70 @@
+name: iOS simulator acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-appium-prototype]
+    paths: ['.github/workflows/ios-acceptance.yml', 'tools/ios_acceptance.py', 'tests/ios/**', 'pocket_dive.py']
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 22
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install local testing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          for tool in ffmpeg tesseract; do
+            command -v "$tool" >/dev/null || brew install "$tool"
+          done
+          npm install --prefix "$RUNNER_TEMP/test-appium" appium@3.2.0
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" driver install xcuitest@10.43.1
+          command -v python3
+      - name: Run the app fixture and click with real XCUITest
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/PocketDiveFixture.app"
+          mkdir -p "$fixture"
+          cp tests/ios/Info.plist "$fixture/"
+          xcrun --sdk iphonesimulator swiftc -parse-as-library \
+            -target "$(uname -m)-apple-ios17.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            tests/ios/Fixture.swift -o "$fixture/PocketDiveFixture"
+          codesign --force --sign - "$fixture"
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          data=json.load(sys.stdin)["devices"]
+          for runtime in sorted(data,key=lambda key:tuple(int(v) for v in key.split("iOS-")[-1].split("-")) if "iOS-" in key else (),reverse=True):
+              for d in data[runtime]:
+                  if "iOS-" in runtime and d["name"].startswith("iPhone") and d.get("isAvailable"):
+                      print(d["udid"])
+                      sys.exit()
+          sys.exit("No preinstalled iPhone simulator")
+          ')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 > "$RUNNER_TEMP/ios-appium.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
+          for _ in {1..40}; do
+            if curl -fsS http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
+            kill -0 "$server"; sleep 1
+          done
+          curl -fsS http://127.0.0.1:4723/status >/dev/null
+          python3 tools/ios_acceptance.py --simulator "$udid" --fixture "$fixture"
+      - name: Print simulator diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/ios-appium.log" ]]; then tail -70 "$RUNNER_TEMP/ios-appium.log"; fi

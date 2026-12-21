@@ -1,4 +1,4 @@
-"""Android screen → OCR/VLM → reviewed gesture. No third-party Python deps."""
+"""Android or iOS test screen → OCR/VLM → reviewed gesture. No third-party Python deps."""
 import argparse
 import base64
 from dataclasses import dataclass
@@ -206,6 +206,92 @@ class AmbiguousVisualTarget(RuntimeError):
     """Independent lossless evidence suggests more than one eligible location."""
 
 
+def decode_png(png):
+    if not png.startswith(b"\x89PNG\r\n\x1a\n") or not 33 <= len(png) <= 24_000_000:
+        raise ValueError("invalid device screenshot")
+    width,height = struct.unpack(">II",png[16:24])
+    if not (width > 0 and height > 0 and width*height <= MAX_PIXELS):
+        raise ValueError("unsupported screenshot dimensions")
+    image = subprocess.run(decoder("pipe:0",False),check=True,input=png,stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE,timeout=8).stdout
+    from io import BytesIO
+    frame = frame_from(BytesIO(image))
+    if frame is None or (frame.width,frame.height) != (width,height):
+        raise ValueError("device screenshot did not decode")
+    return frame
+
+
+class IOSTestDevice:
+    """Reuse an explicitly selected Appium XCUITest session on loopback."""
+    def __init__(self, server, session, bundle, input_timeout=8):
+        url = urlsplit(server)
+        if (url.scheme != "http" or url.hostname not in {"127.0.0.1","::1"} or not url.port
+            or url.username or url.password or url.query or url.fragment
+            or url.path not in {"","/","/wd/hub","/wd/hub/"}):
+            raise ValueError("Appium must use literal loopback and an explicit port")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",session) or not PACKAGE.fullmatch(bundle):
+            raise ValueError("invalid Appium session ID or iOS bundle ID")
+        self.base = server.rstrip("/") + "/session/" + session
+        self.bundle = bundle
+        self.input_timeout = input_timeout
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+
+    def request(self, route, body=None, *, timeout=8, cap=1_000_000):
+        data = json.dumps(body).encode() if body is not None else None
+        http = urllib.request.Request(self.base+route,data,{"Content-Type":"application/json"})
+        with self.opener.open(http,timeout=timeout) as response:
+            raw = response.read(cap+1)
+        if len(raw)>cap:
+            raise ValueError("Appium response exceeds limit")
+        payload=json.loads(raw)
+        if not isinstance(payload,dict) or "value" not in payload:
+            raise ValueError("invalid Appium response")
+        value=payload["value"]
+        if isinstance(value,dict) and "error" in value:
+            raise RuntimeError("Appium returned a WebDriver error")
+        return value
+
+    def assert_foreground(self):
+        info=self.request("/execute/sync",{"script":"mobile: activeAppInfo","args":[]})
+        if not isinstance(info,dict) or info.get("bundleId") != self.bundle:
+            raise RuntimeError("iOS foreground is not the selected test app; stopping")
+
+    def screenshot(self):
+        self.assert_foreground()
+        value=self.request("/screenshot",timeout=12,cap=32_100_000)
+        if not isinstance(value,str):
+            raise ValueError("invalid Appium screenshot response")
+        frame=decode_png(base64.b64decode(value,validate=True))
+        self.assert_foreground()
+        return frame
+
+    def act(self, frame, action):
+        validate_action(action)
+        if action["action"] != "tap":
+            raise ValueError("iOS prototype accepts only a reviewed single tap")
+        rect=self.request("/window/rect")
+        if not isinstance(rect,dict):
+            raise ValueError("invalid iOS window geometry")
+        x,y,w,h=(rect.get(k) for k in ("x","y","width","height"))
+        if (any(type(v) is not int for v in (x,y,w,h)) or (x,y)!=(0,0) or
+            not 0 < w < h or frame.width >= frame.height or
+            abs(frame.width*h-frame.height*w)*100 > 2*frame.height*w):
+            raise RuntimeError("iOS screenshot and full-screen portrait geometry disagree; nothing applied")
+        self.assert_foreground()
+        if self.screenshot() != frame:
+            raise RuntimeError("iOS screen changed immediately before input; nothing applied")
+        units=lambda k,n: round(action[k]*(n-1)/999)
+        try:
+            self.request("/actions",{"actions":[{"type":"pointer","id":"finger",
+                "parameters":{"pointerType":"touch"},"actions":[
+                    {"type":"pointerMove","duration":0,"origin":"viewport","x":units("x",w),"y":units("y",h)},
+                    {"type":"pointerDown","button":0},
+                    {"type":"pause","duration":60},
+                    {"type":"pointerUp","button":0}]}]},timeout=self.input_timeout)
+        except (TimeoutError,OSError) as error:
+            raise GestureDeliveryUnknown("iOS input did not return reliably; it will not be resent") from error
+
+
 class Android:
     def __init__(self, serial, package, input_timeout=8):
         if not SERIAL.fullmatch(serial) or not PACKAGE.fullmatch(package):
@@ -223,14 +309,7 @@ class Android:
         self.assert_foreground()
         png = subprocess.run(self.prefix + ["exec-out", "screencap", "-p"], check=True,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=12).stdout
-        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 24_000_000:
-            raise ValueError("invalid Android screencap")
-        image = subprocess.run(decoder("pipe:0", False), check=True, input=png, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=8).stdout
-        from io import BytesIO
-        frame = frame_from(BytesIO(image))
-        if frame is None:
-            raise ValueError("could not decode Android screencap")
+        frame = decode_png(png)
         self.assert_foreground()
         return frame
 
@@ -363,6 +442,8 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--video", help="replay of synthetic test footage; never sends gestures")
     source.add_argument("--serial", help="specific USB-authorized ADB serial")
+    source.add_argument("--ios-session", help="existing Appium XCUITest session ID for an authorized test app")
+    parser.add_argument("--ios-appium", default="http://127.0.0.1:4723", help="loopback Appium server")
     parser.add_argument("--capture", choices=("video", "screencap"), default="video",
                         help="live H.264 stream (default) or repeated Android PNG capture")
     parser.add_argument("--package", help="foreground test package for live mode")
@@ -386,8 +467,8 @@ def main():
         parser.error("invalid step count, task length or OCR language")
     if args.video and args.capture != "video":
         parser.error("--capture screencap requires a live device")
-    if args.serial and not args.package:
-        parser.error("--serial requires --package")
+    if (args.serial or args.ios_session) and not args.package:
+        parser.error("live modes require --package (test bundle ID on iOS)")
     args.target_text = args.target_text.strip() if args.target_text else target_from_task(args.task)
     if args.target_text and len(args.target_text) > 120:
         parser.error("target text is longer than 120 characters")
@@ -395,7 +476,7 @@ def main():
         parser.error("template or region requires an explicit target label")
     if args.target_text:
         args.steps = 1  # an explicit single target must not be tapped again automatically
-    if args.apply and (not args.serial or not (args.model or args.target_text) or not sys.stdin.isatty()):
+    if args.apply and (not (args.serial or args.ios_session) or not (args.model or args.target_text) or not sys.stdin.isatty()):
         parser.error("--apply requires a live test device, a target or VLM, and an interactive terminal")
     if args.expect_text:
         args.expect_text = args.expect_text.strip()
@@ -411,10 +492,17 @@ def main():
         parser.error("--structured-json requires --model")
     if args.model:
         endpoint(args.endpoint)
-    device = Android(args.serial, args.package, args.input_timeout) if args.serial else None
+    if args.ios_session:
+        if args.apply and (not args.expect_text or not args.target_text or
+                           any((args.model,args.omniparser,args.icon_template))):
+            parser.error("iOS inputs require an explicit OCR target and --expect-text, with no model fallback")
+        args.capture = "screencap"
+        device = IOSTestDevice(args.ios_appium,args.ios_session,args.package,args.input_timeout)
+    else:
+        device = Android(args.serial, args.package, args.input_timeout) if args.serial else None
     args.trace = None
     if args.fixture_trace:
-        if not (device and re.fullmatch(r"emulator-\d+", args.serial) and
+        if not (args.serial and re.fullmatch(r"emulator-\d+", args.serial) and
                 args.package == "com.example.pocketdive" and args.capture == "video" and
                 not any((args.model, args.omniparser, args.icon_template)) and
                 device.shell("getprop", "ro.kernel.qemu").strip() == "1"):
