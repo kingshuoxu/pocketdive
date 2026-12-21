@@ -21,7 +21,7 @@ final class Fixture: UIResponder, UIApplicationDelegate {
             button.titleLabel?.font = .systemFont(ofSize: 32, weight: .bold)
             controller.view.addSubview(button)
         }
-        primary.addTarget(self, action: #selector(next), for: .touchUpInside)
+        primary.addTarget(self, action: #selector(advanceFixture), for: .touchUpInside)
         decoy.addTarget(self, action: #selector(wrong), for: .touchUpInside)
         for label in [heading, receipt] {
             label.textColor = .black
@@ -82,7 +82,7 @@ final class Fixture: UIResponder, UIApplicationDelegate {
         }
     }
 
-    @objc private func next() {
+    @objc private func advanceFixture() {
         guard stage < 3, mistakes == 0 else { return }
         presses += 1
         stage += 1
