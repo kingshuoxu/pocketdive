@@ -6,11 +6,16 @@ jobs:
   emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      ANDROID_SDK_ROOT: ${{ runner.temp }}/pocket-android-sdk
-      ANDROID_AVD_HOME: ${{ runner.temp }}/pocket-avd
     steps:
       - uses: actions/checkout@v4
+      - name: Set isolated Android paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\nANDROID_AVD_HOME=%s\nANDROID_USER_HOME=%s\n' \
+            "$RUNNER_TEMP/pocket-android-sdk" "$RUNNER_TEMP/pocket-android-sdk" \
+            "$RUNNER_TEMP/pocket-avd" "$RUNNER_TEMP/pocket-android-user" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pocket-android-user"
       - name: Enable runner KVM and install dependencies
         run: |
           test -c /dev/kvm
