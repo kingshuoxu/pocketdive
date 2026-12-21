@@ -45,3 +45,10 @@ class VisualDuplicateTest(TestCase):
         frozen = root / "tools/benchmark_holdout_v2.py"
         self.assertEqual(hashlib.sha256(frozen.read_bytes()).hexdigest(),
                          "1d27c4b1508270565d873807f7aaf756ed5f044e4e6609b5b337ca092a906325")
+
+
+    def test_holdout_v3_unmodified(self):
+        root = Path(__file__).resolve().parents[1]
+        frozen = root / "tools/benchmark_holdout_v3.py"
+        self.assertEqual(hashlib.sha256(frozen.read_bytes()).hexdigest(),
+                         "06aaab2f3c46dca2d1d5596e59fd593cafa98e7b3ee9137eadfe8625807900ea")

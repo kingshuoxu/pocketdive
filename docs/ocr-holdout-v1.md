@@ -41,3 +41,12 @@ single-step and five-route quotas and unchanged pass rule. V2 is historical
 evidence, not a tuning or acceptance set for the next change.
 
 [V2 benchmark](https://github.com/kingshuoxu/pocketdive/actions/runs/50796965639)
+
+V3 result: the zoom candidate scored 37/40 and 25/28 eligible with zero
+wrong taps. The complete-label + duplicate-veto comparison engine scored 38/40
+and 26/28 eligible with zero wrong taps on the same corpus. Both finished all
+five scripted routes. The zoom candidate was slower (2.65 s median versus
+1.74 s), so it is not the default. The retained engine met the gate on v3 but
+not on v2; do not claim it consistently reaches the gate.
+
+[V3 benchmark](https://github.com/kingshuoxu/pocketdive/actions/runs/50798405958)
