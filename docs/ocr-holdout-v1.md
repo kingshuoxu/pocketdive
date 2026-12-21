@@ -13,3 +13,11 @@ The fixed 40 examples cover plain labels, visually nearby labels with shared
 prefixes/suffixes, explicit quadrants, typography, numbers, Chinese, missing and
 duplicate labels, and result markers containing the previous button name. The
 evaluation is for this fixture only, not a general estimate for external apps.
+
+## Independent follow-up (v2)
+
+V1 was opened after the first candidate ran. Before engineering a distinct
+redundant duplicate detector, freeze a new corpus v2 of 40 singles (28 taps and
+12 abstentions) and five scripted flows. It uses the same 36/40, 26/28 and
+zero-wrong-touch gates. V1 can be retained as regression evidence but is no
+longer the headline test for the next candidate.
