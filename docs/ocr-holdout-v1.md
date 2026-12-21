@@ -21,3 +21,12 @@ redundant duplicate detector, freeze a new corpus v2 of 40 singles (28 taps and
 12 abstentions) and five scripted flows. It uses the same 36/40, 26/28 and
 zero-wrong-touch gates. V1 can be retained as regression evidence but is no
 longer the headline test for the next candidate.
+
+V1 first candidate: 37/40 overall versus 30/40 for its baseline, with 26/28
+eligible taps verified. It did **not** pass the gate because one duplicated
+label produced a wrong touch. The follow-up checks for a second instance of the
+lossless glyph shape even when OCR recognizes only one instance. It can veto
+but never supplies coordinates for a click. It is not a guarantee for buttons
+with different rendering or for third-party apps.
+
+[V1 benchmark](https://github.com/kingshuoxu/pocketdive/actions/runs/50795374341)

@@ -16,9 +16,9 @@ jobs:
           - engine: candidate
             suite: development
           - engine: candidate
-            suite: holdout
+            suite: holdout_v2
           - engine: baseline
-            suite: holdout
+            suite: holdout_v2
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     steps:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         if: matrix.engine == 'baseline'
         with:
-          ref: a86720ab0123f033a54598e61cbc551f64ee71d0
+          ref: ea9b88132deb67689cf46f23893a19b14379042f
           path: baseline-engine
           persist-credentials: false
       - name: Set isolated Android paths

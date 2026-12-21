@@ -14,8 +14,9 @@ import urllib.request
 import zlib
 
 from locator import (REGIONS, corroborated_sparse_hits, icon_hit, in_region, label_hits,
-                     normalize, target_from_task)
+                     label_key, normalize, ocr_labels, target_from_task)
 from omni_client import locate_icon, parse_url
+from visual_duplicate import has_visual_twin
 
 MAX_PIXELS = 10_000_000
 MAX_RESPONSE = 1_000_000
@@ -201,6 +202,10 @@ class GestureDeliveryUnknown(RuntimeError):
     """A timed-out input request may already have reached the app."""
 
 
+class AmbiguousVisualTarget(RuntimeError):
+    """Independent lossless evidence suggests more than one eligible location."""
+
+
 class Android:
     def __init__(self, serial, package, input_timeout=8):
         if not SERIAL.fullmatch(serial) or not PACKAGE.fullmatch(package):
@@ -332,11 +337,16 @@ def observe(args, device, frame, prepare_ocr_review=None):
             raise ValueError("VLM gesture does not match the explicit target region; nothing was applied")
         method = "vlm"
     print("locator=" + method, file=sys.stderr, flush=True)
-    print(json.dumps(action), flush=True)
     if action["action"] == "stop" or not args.apply:
+        print(json.dumps(action), flush=True)
         return action
     if method == "ocr" and prepare_ocr_review is not None:
-        prepare_ocr_review(action)
+        try:
+            prepare_ocr_review(action)
+        except AmbiguousVisualTarget:
+            print(json.dumps({"action": "stop", "reason": "independent duplicate check found another match"}), flush=True)
+            return {"action": "stop"}
+    print(json.dumps(action), flush=True)
     trace = getattr(args, "trace", None)
     if trace:
         trace.mark("approval-prompt", locator=method)
@@ -514,11 +524,37 @@ def lossless_ocr_baseline(args, device, video, action):
         args.trace.frame("native-before", still)
     if not codec_agrees(video, still):
         raise RuntimeError("video and current screen disagree; nothing was applied")
-    matches = locate_text_on_frame(still, args, ocr(still, args.lang))
+    check_lossless_target(args, still, action)
+    return still
+
+
+def check_lossless_target(args, still, action):
+    words = ocr(still, args.lang)
+    matches = locate_text_on_frame(still, args, words)
+    if len(matches) > 1:
+        raise AmbiguousVisualTarget()
     if (len(matches) != 1 or abs(matches[0][0] - action["x"]) * still.width > 12000 or
             abs(matches[0][1] - action["y"]) * still.height > 12000):
         raise RuntimeError("OCR target changed in the current screen; nothing was applied")
-    return still
+    region = getattr(args, "target_region", None)
+    key = label_key(args.target_text)
+    point = lambda x,y: (norm(x,still.width),norm(y,still.height))
+    native_labels = list(ocr_labels(words))
+    evidence = [word for word in native_labels
+                if word.text == key and word.center(point) == matches[0]]
+    # A sparse fallback must supply the same lossless label evidence.
+    if not evidence:
+        more_labels = list(ocr_labels(ocr(still,args.lang,psm=11)))
+        evidence = [word for word in more_labels
+                    if word.text == key and word.center(point) == matches[0]]
+        native_labels.extend(more_labels)
+    if not evidence:
+        raise RuntimeError("lossless OCR evidence could not be anchored; nothing was applied")
+    longer_labels = [label.box for label in native_labels
+                     if key.isascii() and label.confidence >= 80 and label.text != key
+                     and f" {key} " in f" {label.text} "]
+    if any(has_visual_twin(still, label.box, point, region, longer_labels) for label in evidence):
+        raise AmbiguousVisualTarget()
 
 
 def act_then_verify(device, current, action, verify=None, since=None, trace=None):
@@ -555,7 +591,7 @@ def run(args, device):
     if device and args.capture == "screencap":
         for _ in range(args.steps):
             frame = device.screenshot()
-            action = observe(args, device, frame)
+            action = observe(args, device, frame, lambda candidate: check_lossless_target(args, frame, candidate))
             if action and action["action"] == "stop":
                 break
             if action and args.apply:
