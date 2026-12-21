@@ -30,3 +30,14 @@ but never supplies coordinates for a click. It is not a guarantee for buttons
 with different rendering or for third-party apps.
 
 [V1 benchmark](https://github.com/kingshuoxu/pocketdive/actions/runs/50795374341)
+
+## Independent recovery test (v3)
+
+V2: the duplicate-veto candidate scored 37/40, 25/28 eligible and zero wrong
+taps. Its comparison engine scored 39/40 and 27/28 with zero wrong taps on v2.
+The candidate still missed the predefined eligible-tap bar. V3 is frozen
+before adding a generic multi-scale/script-aware fallback, with the same 40
+single-step and five-route quotas and unchanged pass rule. V2 is historical
+evidence, not a tuning or acceptance set for the next change.
+
+[V2 benchmark](https://github.com/kingshuoxu/pocketdive/actions/runs/50796965639)
