@@ -86,18 +86,70 @@ def ocr(frame, language, psm=None):
     return tokens
 
 
-def locate_text_on_frame(frame, args, words):
+def zoom_for_ocr(frame):
+    """Run OCR on a bounded enlarged view, keeping full label context."""
+    if len(frame.rgb) != frame.width * frame.height * 3 or frame.width * frame.height * 4 > MAX_PIXELS:
+        return None
+    from io import BytesIO
+    enlarged = subprocess.run(
+        ["ffmpeg","-nostdin","-loglevel","error","-filter_threads","1","-f","image2pipe",
+         "-i","pipe:0","-vf","scale=iw*2:ih*2:flags=lanczos","-frames:v","1",
+         "-f","image2pipe","-c:v","ppm","pipe:1"],
+        input=frame.ppm(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4, check=True)
+    return frame_from(BytesIO(enlarged.stdout))
+
+
+def zoom_recovery_language(target, configured):
+    # If every non-space character is Han, avoid Latin lookalikes on the recovery pass.
+    # Never use an unconfigured model or choose among multiple configured Han models.
+    non_space = "".join(target.split())
+    supported = [lang for lang in configured.split("+") if lang in {"chi_sim","chi_tra","jpn"}]
+    if len(supported) == 1 and non_space and all("\u3400" <= c <= "\u9fff" for c in non_space):
+        return supported[0]
+    return configured
+
+
+def restore_zoom_boxes(words):
+    for word in words:
+        x,y,w,h = word["box"]
+        left,top = x//2,y//2
+        right,bottom = (x+w+1)//2,(y+h+1)//2
+        yield {**word, "box": [left,top,right-left,bottom-top]}
+
+
+def locate_text_on_frame(frame, args, words, evidence=None):
     region = getattr(args, "target_region", None)
     def point(x,y):
         return norm(x,frame.width), norm(y,frame.height)
+    def retain(hits, tokens):
+        if evidence is not None and len(hits) == 1:
+            evidence.extend(label for label in ocr_labels(tokens)
+                            if label.text == label_key(args.target_text) and label.center(point) == hits[0])
+        return hits
     primary = label_hits(args.target_text, words, point, region=region)
     if primary or not args.target_text:
-        return primary
+        return retain(primary, words)
     try:
         sparse = ocr(frame, args.lang, psm=11)
     except (OSError, subprocess.SubprocessError):
         return []
-    return corroborated_sparse_hits(args.target_text, words, sparse, point, region)
+    hits = corroborated_sparse_hits(args.target_text, words, sparse, point, region)
+    if hits:
+        return retain(hits, sparse)
+    try:
+        zoom = zoom_for_ocr(frame)
+        if zoom is None:
+            return []
+        lang = zoom_recovery_language(args.target_text,args.lang)
+        enlarged = list(restore_zoom_boxes(ocr(zoom,lang,psm=11)))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    first = corroborated_sparse_hits(args.target_text, words, enlarged, point, region)
+    if len(first) > 1:
+        return first
+    if first and first == corroborated_sparse_hits(args.target_text, sparse, enlarged, point, region):
+        return retain(first, enlarged)
+    return []
 
 
 def validate_action(raw):
@@ -530,7 +582,8 @@ def lossless_ocr_baseline(args, device, video, action):
 
 def check_lossless_target(args, still, action):
     words = ocr(still, args.lang)
-    matches = locate_text_on_frame(still, args, words)
+    evidence = []
+    matches = locate_text_on_frame(still, args, words, evidence)
     if len(matches) > 1:
         raise AmbiguousVisualTarget()
     if (len(matches) != 1 or abs(matches[0][0] - action["x"]) * still.width > 12000 or
@@ -540,14 +593,6 @@ def check_lossless_target(args, still, action):
     key = label_key(args.target_text)
     point = lambda x,y: (norm(x,still.width),norm(y,still.height))
     native_labels = list(ocr_labels(words))
-    evidence = [word for word in native_labels
-                if word.text == key and word.center(point) == matches[0]]
-    # A sparse fallback must supply the same lossless label evidence.
-    if not evidence:
-        more_labels = list(ocr_labels(ocr(still,args.lang,psm=11)))
-        evidence = [word for word in more_labels
-                    if word.text == key and word.center(point) == matches[0]]
-        native_labels.extend(more_labels)
     if not evidence:
         raise RuntimeError("lossless OCR evidence could not be anchored; nothing was applied")
     longer_labels = [label.box for label in native_labels

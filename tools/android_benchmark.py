@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from benchmark_cases import singles, routes
 from benchmark_holdout import unseen_singles, unseen_routes
 from benchmark_holdout_v2 import unseen_singles_v2, unseen_routes_v2
+from benchmark_holdout_v3 import unseen_singles_v3, unseen_routes_v3
 from review_pty import run_review
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--suite", choices=("development", "holdout", "holdout_v2"), default="development")
+    parser.add_argument("--suite", choices=("development", "holdout", "holdout_v2", "holdout_v3"), default="development")
     parser.add_argument("--cli", type=Path, default=ROOT / "pocket_dive.py")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
@@ -160,7 +161,8 @@ def main():
 
     results = []
     suites = {"development": (singles,routes), "holdout": (unseen_singles,unseen_routes),
-              "holdout_v2": (unseen_singles_v2,unseen_routes_v2)}
+              "holdout_v2": (unseen_singles_v2,unseen_routes_v2),
+              "holdout_v3": (unseen_singles_v3,unseen_routes_v3)}
     single_cases, route_cases = suites[args.suite]
     corpus = [*single_cases(),*route_cases()]
     for case in corpus:
