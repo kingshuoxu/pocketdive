@@ -53,15 +53,17 @@ jobs:
           ')
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time "9:41"
           export APPIUM_HOME="$RUNNER_TEMP/appium-home"
           "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 > "$RUNNER_TEMP/ios-appium.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
           for _ in {1..40}; do
-            if curl -fsS http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
+            if curl -fsS --max-time 3 http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
             kill -0 "$server"; sleep 1
           done
-          curl -fsS http://127.0.0.1:4723/status >/dev/null
+          curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
+          echo 'Appium HTTP server ready'
           python3 tools/ios_acceptance.py --simulator "$udid" --fixture "$fixture"
       - name: Print simulator diagnostics on failure
         if: failure()

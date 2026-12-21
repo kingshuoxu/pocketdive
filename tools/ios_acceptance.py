@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from urllib.error import HTTPError
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -19,8 +20,15 @@ def request(route, body=None, method=None, timeout=12):
     req = urllib.request.Request(SERVER + route,
                                  json.dumps(body).encode() if body is not None else None,
                                  {"Content-Type":"application/json"},method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        return json.load(response)["value"]
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            return json.load(response)["value"]
+    except HTTPError as error:
+        try:
+            message = json.loads(error.read(8192)).get("value", {}).get("message", "")
+        except (ValueError, AttributeError):
+            message = ""
+        raise RuntimeError(f"Appium reported HTTP {error.code}: {message[:700]}") from error
 
 
 def main():
@@ -32,14 +40,21 @@ def main():
     if not any(d["udid"]==args.simulator and d["state"]=="Booted"
                for values in devices["devices"].values() for d in values):
         raise RuntimeError("Expected a dedicated booted simulator")
+    print("Simulator ready; creating a headless XCUITest session",flush=True)
     response=request("/session",{"capabilities":{"alwaysMatch":{
         "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":args.simulator,
         "appium:app":str(args.fixture.resolve()),"appium:bundleId":BUNDLE,
-        "appium:noReset":False,"appium:newCommandTimeout":90}}},timeout=210)
+        "appium:isHeadless":True,"appium:noReset":False,
+        "appium:wdaLaunchTimeout":150000,"appium:newCommandTimeout":120}}},timeout=300)
     sid=response["sessionId"]
     base="/session/"+sid
     try:
+        print("XCUITest and WebDriverAgent session ready",flush=True)
         request(base+"/appium/settings",{"settings":{"screenshotQuality":0}})
+        active=request(base+"/execute/sync",{"script":"mobile: activeAppInfo","args":[]})
+        if not isinstance(active,dict) or active.get("bundleId")!=BUNDLE:
+            raise RuntimeError("Test fixture is not foreground")
+        print("Fixture ready; running visual CLI",flush=True)
         status,out=run_review([sys.executable,str(ROOT/"pocket_dive.py"),"--ios-session",sid,
             "--ios-appium",SERVER,"--package",BUNDLE,"--target-text","ENABLE",
             "--apply","--expect-text","DONE"],timeout=70)
