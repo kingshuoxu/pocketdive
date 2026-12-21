@@ -6,6 +6,9 @@ jobs:
   emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      ANDROID_SDK_ROOT: ${{ runner.temp }}/pocket-android-sdk
+      ANDROID_AVD_HOME: ${{ runner.temp }}/pocket-avd
     steps:
       - uses: actions/checkout@v4
       - name: Enable runner KVM and install dependencies
@@ -13,17 +16,17 @@ jobs:
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           sudo apt-get update
-          sudo apt-get install -y ffmpeg tesseract-ocr
-          sdkmanager "platforms;android-28" "build-tools;35.0.0" "system-images;android-28;default;x86_64"
+          sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr unzip openjdk-17-jdk-headless
+          bash tools/bootstrap_ci_android.sh
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
       - name: Start isolated emulator and verify a reviewed OCR tap
         shell: bash
         run: |
           set -euo pipefail
-          [[ -n "${ANDROID_SDK_ROOT:-}" ]] || export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
           bash tests/android/build.sh "$RUNNER_TEMP/pocket-fixture"
-          echo no | avdmanager create avd --name pocket-test --package "system-images;android-28;default;x86_64"
           "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
-            -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/pocket-emulator.log" 2>&1 &
+            -gpu swiftshader -port 5554 > "$RUNNER_TEMP/pocket-emulator.log" 2>&1 &
           trap 'adb -s emulator-5554 emu kill || true' EXIT
           timeout 120 adb -s emulator-5554 wait-for-device
           timeout 120 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
@@ -38,6 +41,7 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [[ -f "$RUNNER_TEMP/pocket-emulator.log" ]]; then tail -40 "$RUNNER_TEMP/pocket-emulator.log"; fi
           for f in "$RUNNER_TEMP/pocket-e2e/positive-trace/timeline.json" "$RUNNER_TEMP/pocket-e2e/positive-touch.log" "$RUNNER_TEMP/pocket-e2e/control.json" "$RUNNER_TEMP/pocket-e2e/duplicate.log"; do
             if [[ -f "$f" ]]; then cat "$f"; printf '\n'; fi
           done
