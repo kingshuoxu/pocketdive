@@ -7,7 +7,7 @@ if [[ -e "$out" ]]; then echo "Output must not already exist" >&2; exit 1; fi
 build="${ANDROID_BUILD_TOOLS:-$ANDROID_SDK_ROOT/build-tools/35.0.0}"
 platform="$ANDROID_SDK_ROOT/platforms/android-28/android.jar"
 mkdir -p "$out/classes" "$out/dex"
-javac --release 8 -classpath "$platform" -d "$out/classes" "$here/FixtureActivity.java"
+javac --release 8 -classpath "$platform" -d "$out/classes" "$here"/*.java
 "$build/d8" --min-api 23 --lib "$platform" --output "$out/dex" \
   "$out"/classes/com/example/pocketdive/*.class
 "$build/aapt" package -f -M "$here/AndroidManifest.xml" -I "$platform" -F "$out/fixture-unsigned.apk"

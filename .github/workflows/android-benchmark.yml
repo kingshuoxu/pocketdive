@@ -1,0 +1,53 @@
+name: Android OCR benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-benchmark.yml']
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set isolated Android paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\nANDROID_AVD_HOME=%s\nANDROID_USER_HOME=%s\n' \
+            "$RUNNER_TEMP/pocket-android-sdk" "$RUNNER_TEMP/pocket-android-sdk" \
+            "$RUNNER_TEMP/pocket-avd" "$RUNNER_TEMP/pocket-android-user" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pocket-android-user"
+      - name: Enable runner KVM and install dependencies
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-chi-sim unzip openjdk-17-jdk-headless
+          bash tools/bootstrap_ci_android.sh
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+      - name: Measure OCR and scripted routes on an isolated emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+          bash tests/android/build.sh "$RUNNER_TEMP/pocket-fixture"
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
+            -gpu swiftshader -port 5554 > "$RUNNER_TEMP/pocket-emulator.log" 2>&1 &
+          trap 'adb -s emulator-5554 emu kill || true' EXIT
+          timeout 120 adb -s emulator-5554 wait-for-device
+          timeout 120 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+          adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
+          python3 tools/android_benchmark.py --serial emulator-5554 --output "$RUNNER_TEMP/pocket-bench"
+      - name: Print emulator failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/pocket-emulator.log" ]]; then tail -40 "$RUNNER_TEMP/pocket-emulator.log"; fi
