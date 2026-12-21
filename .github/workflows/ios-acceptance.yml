@@ -69,4 +69,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          if [[ -f "$RUNNER_TEMP/ios-appium.log" ]]; then tail -70 "$RUNNER_TEMP/ios-appium.log"; fi
+          if [[ -f "$RUNNER_TEMP/ios-appium.log" ]]; then
+            grep -E 'error:|failed|Failed|Error|Testing started|Test Suite|WebDriverAgent' "$RUNNER_TEMP/ios-appium.log" | tail -80 || true
+            tail -90 "$RUNNER_TEMP/ios-appium.log"
+          fi

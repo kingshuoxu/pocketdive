@@ -40,12 +40,17 @@ def main():
     if not any(d["udid"]==args.simulator and d["state"]=="Booted"
                for values in devices["devices"].values() for d in values):
         raise RuntimeError("Expected a dedicated booted simulator")
-    print("Simulator ready; creating a headless XCUITest session",flush=True)
+    print("Simulator ready; installing the disposable fixture",flush=True)
+    subprocess.run(["xcrun","simctl","install",args.simulator,str(args.fixture.resolve())],check=True,timeout=90)
+    print("Fixture installed; launching it before Appium starts a session",flush=True)
+    subprocess.run(["xcrun","simctl","launch",args.simulator,BUNDLE],check=True,timeout=45)
+    print("Fixture launched; creating a headless XCUITest session without reset",flush=True)
     response=request("/session",{"capabilities":{"alwaysMatch":{
         "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":args.simulator,
-        "appium:app":str(args.fixture.resolve()),"appium:bundleId":BUNDLE,
-        "appium:isHeadless":True,"appium:noReset":False,
-        "appium:wdaLaunchTimeout":150000,"appium:newCommandTimeout":120}}},timeout=300)
+        "appium:bundleId":BUNDLE,"appium:isHeadless":True,"appium:noReset":True,
+        "appium:forceAppLaunch":False,"appium:skipLogCapture":True,
+        "appium:showXcodeLog":True,"appium:wdaStartupRetries":1,
+        "appium:wdaLaunchTimeout":150000,"appium:newCommandTimeout":120}}},timeout=250)
     sid=response["sessionId"]
     base="/session/"+sid
     try:
