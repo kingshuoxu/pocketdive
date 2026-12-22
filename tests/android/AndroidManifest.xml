@@ -3,5 +3,6 @@
   <application android:label="PocketDive Test" android:debuggable="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <activity android:name=".FixtureActivity" android:exported="true" android:screenOrientation="portrait" />
     <activity android:name=".BenchmarkActivity" android:exported="true" android:screenOrientation="portrait" />
+    <activity android:name=".LongTaskActivity" android:exported="true" android:screenOrientation="portrait" />
   </application>
 </manifest>
