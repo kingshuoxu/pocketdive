@@ -18,3 +18,14 @@ ambiguous or a criterion cannot be resolved, the agent stops. No online model
 fallback is available in that workflow. This tests a genuine hybrid
 plan-and-execute pipeline for bounded configuration tasks, not arbitrary
 cross-app tasks or live multimodal model reasoning.
+
+## First run and follow-up
+
+[Run 50999293604](https://github.com/kingshuoxu/pocketdive/actions/runs/50999293604):
+Android completed all four cases (79 verified taps, no wrong taps). On iOS,
+one fixture launch timed out before execution; the other case stopped after
+one independently recorded correct tap whose visual transition could not be
+verified. Neither iOS task completed. The follow-up gives WDA a bounded longer
+observation window and logs rejection categories, but still never retries a
+dispatched tap and refuses empty OCR as completion evidence. Re-run the same
+frozen contracts without altering the model output or using a provider key.
