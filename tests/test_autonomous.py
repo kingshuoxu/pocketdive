@@ -104,3 +104,53 @@ class AgentTest(unittest.TestCase):
         with self.assertRaisesRegex(SafeStop,"changes"):
             self.execute(phone)
         self.assertEqual(len(phone.taps),0)
+
+    def test_contract_uses_requested_values_not_order(self):
+        from autonomous import LocalPlanner, validate_contract
+        plan=validate_contract({"criteria":[{"subject":"Contrast","value":"Strong"},
+                            {"subject":"Border","value":"Square"}]},
+                               "Strong contrast; square border; finish on SUMMARY.")
+        planner=LocalPlanner("http://127.0.0.1:8080/v1","test")
+        planner.criteria=plan
+        items=[Candidate(1,"border",400,100),Candidate(2,"round",400,400),
+               Candidate(3,"square",400,700)]
+        selected=planner.pick_criterion(items)
+        self.assertEqual(selected.text,"square")
+        planner.mark_verified(items,selected)
+        self.assertEqual(planner.completed,{"border"})
+        self.assertIsNone(planner.pick_criterion(items))
+
+    def test_hallucinated_contract_rejected(self):
+        from autonomous import validate_contract
+        with self.assertRaisesRegex(SafeStop,"not grounded"):
+            validate_contract({"criteria":[{"subject":"theme","value":"purple"}]},
+                              "Set theme to green; finish at SUMMARY")
+
+    def test_intermediate_label_is_not_completion(self):
+        class Premature:
+            def decision(self,goal,items,history,frame):
+                return "finish",items[0]
+        phone=FakePhone(self.pages(1))
+        with self.assertRaisesRegex(SafeStop,"premature"):
+            self.execute(phone,planner=Premature())
+        self.assertFalse(phone.taps)
+
+    def test_external_provider_is_fixed_text_only_and_budgeted(self):
+        from autonomous import LocalPlanner
+        import io,json,os
+        from unittest.mock import Mock
+        with patch.dict(os.environ,{"POCKETDIVE_DEEPSEEK_KEY":"synthetic-unit-token"}):
+            planner=LocalPlanner("http://127.0.0.1:1/v1","deepseek-flash",provider="deepseek",max_calls=1)
+            self.assertNotIn("POCKETDIVE_DEEPSEEK_KEY",os.environ)
+        planner.opener=Mock()
+        planner.opener.open.return_value.__enter__=Mock(return_value=io.BytesIO(
+            json.dumps({"choices":[{"message":{"content":'{"criteria":[]}'}}]}).encode()))
+        planner.opener.open.return_value.__exit__=Mock(return_value=False)
+        planner.prepare("Finish at summary")
+        req=planner.opener.open.call_args.args[0]
+        self.assertEqual(req.full_url,"https://api.deepseek.com/chat/completions")
+        self.assertEqual(req.headers["Authorization"],"Bearer synthetic-unit-token")
+        self.assertIsInstance(json.loads(req.data)["messages"][1]["content"],str)
+        self.assertNotIn(b"synthetic-unit-token",req.data)
+        with self.assertRaisesRegex(SafeStop,"budget"):
+            planner.prepare("Finish at summary")

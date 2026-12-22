@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,10 +20,12 @@ def run(args, case, sid=None):
         common=["--serial",args.serial,"--package","com.example.pocketdive"]
     else:
         common=["--ios-session",sid,"--package",BUNDLE]
-    command=[sys.executable,"autonomous.py",*common,"--planner-model","local-qwen",
+    command=[sys.executable,"autonomous.py",*common,"--planner-model","deepseek-flash" if args.provider=="deepseek" else "local-qwen", "--provider",args.provider, "--max-model-calls","35",
         "--goal",case["goal"],"--max-steps","30","--seconds","780","--authorize-sandbox"]
     started=time.monotonic()
-    result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=820)
+    environment=dict(os.environ)
+    if args.provider=="deepseek": environment["POCKETDIVE_DEEPSEEK_KEY"]=args.key
+    result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=820,env=environment)
     print(result.stdout,flush=True)
     if result.stderr: print(result.stderr[-4000:],flush=True)
     try:
@@ -66,9 +69,16 @@ def main():
     g.add_argument("--simulator")
     p.add_argument("--fixture",type=Path)
     p.add_argument("--shard",type=int,choices=range(3),required=True)
+    p.add_argument("--suite",choices=["v1","v2"],default="v1")
+    p.add_argument("--provider",choices=["local","deepseek"],default="local")
     args=p.parse_args()
-    raw=(ROOT/"tests/long/holdout-v1.json").read_bytes()
-    if hashlib.sha256(raw).hexdigest()!="61a9d3a867019fb9b6a7eb0f1f1dd75c1552916c14801d145a87884da080acb6":
+    args.key=os.environ.pop("POCKETDIVE_DEEPSEEK_KEY","")
+    if args.provider=="deepseek" and not args.key:
+        p.error("missing DeepSeek credential")
+    raw=(ROOT/f"tests/long/holdout-{args.suite}.json").read_bytes()
+    expected={"v1":"61a9d3a867019fb9b6a7eb0f1f1dd75c1552916c14801d145a87884da080acb6",
+        "v2":"a98ae4c6d0958bd8a158febde36c5b04ef12908b951c540c6d530605c59db433"}
+    if hashlib.sha256(raw).hexdigest()!=expected[args.suite]:
         raise RuntimeError("frozen cases changed")
     cases=json.loads(raw)[args.shard*2:args.shard*2+2]
     sid=None

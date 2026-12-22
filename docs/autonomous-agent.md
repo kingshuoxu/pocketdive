@@ -45,3 +45,22 @@ consumes the latest frame; it does not save the recording. A stream error stops
 the task. No cloud or paid model endpoint is built in. The benchmark uses the
 official pinned Qwen2.5-1.5B-Instruct Q4_K_M GGUF and llama.cpp b7048 on public
 CI (upstream assets verified by SHA-256, not included in the repo).
+
+## Goal-contract revision
+
+The first local-model holdout exposed premature completion and ineffective
+taps. The runtime now extracts unordered, user-grounded preference criteria
+once. Exact OCR matches of the currently visible criterion and its requested
+value do not need another planner call. Terminal success can only use the
+operator's explicit terminal predicate, and all extracted criteria must be
+verified. If the model proposes completion on an intermediate screen, stop.
+
+DeepSeek is an optional explicit `--provider deepseek --planner-model
+deepseek-flash` mode. Read the credential from the private process environment
+`POCKETDIVE_DEEPSEEK_KEY`; never put it in source, CLI arguments, fixtures or
+logs. The only remote endpoint is DeepSeek's official HTTPS chat completions
+endpoint. It receives text-only synthetic goals/OCR, never screenshot pixels,
+and the CLI caps calls at 35 by default. The external model is not reached by
+the default local mode. The public workflow is manually dispatched only;
+external execution requires an encrypted secret configured by the repository
+owner, and starts with a single shard per platform (two tasks each).

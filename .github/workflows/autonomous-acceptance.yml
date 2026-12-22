@@ -1,9 +1,22 @@
 name: Autonomous frozen mobile tasks
 on:
   workflow_dispatch:
-  push:
-    branches: [autonomous-agent-prototype]
-    paths: ['autonomous.py', 'mjpeg.py', 'tools/long_task_acceptance.py', 'tools/start_local_planner.sh', '.github/workflows/autonomous-acceptance.yml', 'tests/long/**', 'tests/android/LongTaskActivity.java', 'tests/ios/LongTask.swift']
+    inputs:
+      provider:
+        description: Local planner or explicitly authorized DeepSeek API
+        type: choice
+        options: [local, deepseek]
+        default: local
+      suite:
+        description: Frozen suite (v1 is diagnostic; v2 is fresh)
+        type: choice
+        options: [v2, v1]
+        default: v2
+      shard:
+        description: Run one pair per platform, or all six tasks
+        type: choice
+        options: ['0', '1', '2', 'all']
+        default: '0'
 permissions:
   contents: read
 jobs:
@@ -12,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        shard: [0, 1, 2]
+        shard: ${{ fromJSON(inputs.shard == 'all' && '[0,1,2]' || format('[{0}]',inputs.shard)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -55,12 +68,22 @@ jobs:
         if: runner.os == 'Linux'
         env:
           SHARD: ${{ matrix.shard }}
+          PROVIDER: ${{ inputs.provider }}
+          SUITE: ${{ inputs.suite }}
+          POCKETDIVE_DEEPSEEK_KEY: ${{ inputs.provider == 'deepseek' && secrets.POCKETDIVE_DEEPSEEK_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
-          planner=$!
-          trap 'kill "$planner" 2>/dev/null || true; adb -s emulator-5554 emu kill || true' EXIT
+          secret="${POCKETDIVE_DEEPSEEK_KEY:-}"
+          unset POCKETDIVE_DEEPSEEK_KEY
+          planner=
+          if [[ "$PROVIDER" == local ]]; then
+            tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+            planner=$!
+          else
+            test -n "$secret" || { echo 'Missing encrypted DeepSeek credential'; exit 1; }
+          fi
+          trap 'if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; adb -s emulator-5554 emu kill || true' EXIT
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
           bash tests/android/build.sh "$RUNNER_TEMP/pocket-fixture"
           "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
@@ -73,22 +96,34 @@ jobs:
           adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
           adb -s emulator-5554 shell wm dismiss-keyguard
           adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
-          for _ in {1..240}; do
-            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
-            kill -0 "$planner"; sleep 2
-          done
-          curl -fsS --max-time 5 http://127.0.0.1:8080/health
-          python3 tools/long_task_acceptance.py --serial emulator-5554 --shard "$SHARD"
+          if [[ "$PROVIDER" == local ]]; then
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner"; sleep 2
+            done
+            curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          fi
+          POCKETDIVE_DEEPSEEK_KEY="$secret" python3 tools/long_task_acceptance.py --serial emulator-5554 --shard "$SHARD" --suite "$SUITE" --provider "$PROVIDER"
       - name: iOS autonomous simulator tasks
         if: runner.os == 'macOS'
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           SHARD: ${{ matrix.shard }}
+          PROVIDER: ${{ inputs.provider }}
+          SUITE: ${{ inputs.suite }}
+          POCKETDIVE_DEEPSEEK_KEY: ${{ inputs.provider == 'deepseek' && secrets.POCKETDIVE_DEEPSEEK_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
-          planner=$!
+          secret="${POCKETDIVE_DEEPSEEK_KEY:-}"
+          unset POCKETDIVE_DEEPSEEK_KEY
+          planner=
+          if [[ "$PROVIDER" == local ]]; then
+            tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+            planner=$!
+          else
+            test -n "$secret" || { echo 'Missing encrypted DeepSeek credential'; exit 1; }
+          fi
           fixture="$RUNNER_TEMP/PocketDiveFixture.app"
           mkdir -p "$fixture"
           cp tests/ios/Info.plist "$fixture/"
@@ -113,18 +148,20 @@ jobs:
           export APPIUM_HOME="$RUNNER_TEMP/appium-home"
           "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 > "$RUNNER_TEMP/ios-appium.log" 2>&1 &
           server=$!
-          trap 'kill "$planner" "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
+          trap 'if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
           for _ in {1..40}; do
             if curl -fsS --max-time 2 http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
             kill -0 "$server"; sleep 1
           done
           curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
-          for _ in {1..240}; do
-            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
-            kill -0 "$planner"; sleep 2
-          done
-          curl -fsS --max-time 5 http://127.0.0.1:8080/health
-          python3 tools/long_task_acceptance.py --simulator "$udid" --fixture "$fixture" --shard "$SHARD"
+          if [[ "$PROVIDER" == local ]]; then
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner"; sleep 2
+            done
+            curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          fi
+          POCKETDIVE_DEEPSEEK_KEY="$secret" python3 tools/long_task_acceptance.py --simulator "$udid" --fixture "$fixture" --shard "$SHARD" --suite "$SUITE" --provider "$PROVIDER"
       - name: Failure diagnostics
         if: failure()
         shell: bash
