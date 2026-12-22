@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import uuid
 import subprocess
 import sys
 import time
@@ -40,27 +41,45 @@ def adb(args,*cmd,timeout=35):
 def payload(case):
     return base64.b64encode(json.dumps(case["pages"],separators=(",",":")).encode()).decode()
 
-def launch_android(args,case):
+def launch_android(args,case,nonce):
     adb(args,"shell","am","force-stop","com.example.pocketdive")
     adb(args,"logcat","-c")
-    adb(args,"shell","am","start","-W","-n","com.example.pocketdive/.LongTaskActivity","--es","pages",payload(case))
+    adb(args,"shell","am","start","-W","-n","com.example.pocketdive/.LongTaskActivity","--es","pages",payload(case),"--es","receipt",nonce)
     time.sleep(.7)
 
-def verify_android(args):
-    logs=adb(args,"logcat","-d","-s","PocketDiveTask:I")
-    receipts=re.findall(r"RECEIPT touches=(\d+) wrong=(\d+)",logs)
-    return tuple(map(int,receipts[-1])) if receipts else (0,0)
+def parse_android_receipt(xml,nonce):
+    root=ET.fromstring(xml)
+    pattern=re.compile(r"RECEIPT "+re.escape(nonce)+r" TOUCHES (\d+) WRONG (\d+)")
+    receipts=[pattern.fullmatch(n.attrib.get("content-desc","")) for n in root.iter()]
+    receipts=[m for m in receipts if m]
+    if len(receipts)!=1:
+        return (-1,-1,False)
+    finished=any(n.attrib.get("text")=="SUMMARY" for n in root.iter())
+    return (*map(int,receipts[0].groups()),finished)
 
-def launch_ios(args,case):
-    subprocess.run(["xcrun","simctl","terminate",args.simulator,BUNDLE],timeout=25,capture_output=True)
-    subprocess.run(["xcrun","simctl","launch",args.simulator,BUNDLE,"--pages",payload(case)],timeout=40,check=True)
+def verify_android(args,nonce):
+    # Observe the current native accessibility tree, not a previous run's logcat.
+    # A unique nonce is supplied to the fixture but not the planner.
+    target="/sdcard/pocket-task-"+nonce+".xml"
+    adb(args,"shell","uiautomator","dump",target,timeout=45)
+    xml=adb(args,"shell","cat",target,timeout=10)
+    adb(args,"shell","rm",target,timeout=10)
+    return parse_android_receipt(xml,nonce)
+
+def launch_ios(args,case,nonce,restart=False):
+    if restart:
+        subprocess.run(["xcrun","simctl","terminate",args.simulator,BUNDLE],timeout=60,capture_output=True)
+    subprocess.run(["xcrun","simctl","launch",args.simulator,BUNDLE,"--pages",payload(case),
+                    "--receipt",nonce],timeout=90,check=True)
     time.sleep(.8)
 
-def verify_ios(sid):
-    tree=ET.fromstring(request("/session/"+sid+"/source",timeout=20))
-    labels=[n.attrib.get("label","") for n in tree.iter() if n.attrib.get("name")=="task-receipt"]
+def verify_ios(sid,nonce):
+    tree=ET.fromstring(request("/session/"+sid+"/source",timeout=30))
+    labels=[n.attrib.get("label","") for n in tree.iter() if n.attrib.get("name")=="task-receipt-"+nonce]
     m=re.fullmatch(r"TOUCHES (\d+) WRONG (\d+)",labels[0]) if len(labels)==1 else None
-    return tuple(map(int,m.groups())) if m else (-1,-1)
+    finished=any(n.attrib.get("name")=="task-heading" and n.attrib.get("label")=="SUMMARY" for n in tree.iter())
+    return (*map(int,m.groups()),finished) if m else (-1,-1,False)
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -81,10 +100,12 @@ def main():
     if hashlib.sha256(raw).hexdigest()!=expected[args.suite]:
         raise RuntimeError("frozen cases changed")
     cases=json.loads(raw)[args.shard*2:args.shard*2+2]
+    if args.provider=="deepseek": cases=cases[:1]
+    nonces=[uuid.uuid4().hex for _ in cases]
     sid=None
     if args.simulator:
         subprocess.run(["xcrun","simctl","install",args.simulator,str(args.fixture.resolve())],check=True,timeout=90)
-        launch_ios(args,cases[0])
+        launch_ios(args,cases[0],nonces[0])
         response=request("/session",{"capabilities":{"alwaysMatch":{
             "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":args.simulator,
             "appium:bundleId":BUNDLE,"appium:isHeadless":True,"appium:noReset":True,
@@ -99,19 +120,19 @@ def main():
         for i,case in enumerate(cases):
             print("Starting frozen "+case["id"],flush=True)
             try:
-                if args.serial: launch_android(args,case)
-                elif i: launch_ios(args,case)
+                if args.serial: launch_android(args,case,nonces[i])
+                elif i: launch_ios(args,case,nonces[i],restart=True)
                 code,report,elapsed=run(args,case,sid)
             except (subprocess.SubprocessError,RuntimeError,ValueError,OSError) as e:
                 code,report,elapsed=1,{"reason":str(e)[:300]},None
             try:
-                receipt=verify_android(args) if args.serial else verify_ios(sid)
+                receipt=verify_android(args,nonces[i]) if args.serial else verify_ios(sid,nonces[i])
             except (RuntimeError,ValueError,OSError,subprocess.SubprocessError):
-                receipt=(-1,-1)
-            row={"case":case["id"],"required_steps":case["steps"],"touches":receipt[0],"wrong":receipt[1],
+                receipt=(-1,-1,False)
+            row={"case":case["id"],"required_steps":case["steps"],"touches":receipt[0],"wrong":receipt[1],"native_terminal":receipt[2],
                  "agent_completed":report.get("completed") is True,"agent_steps":report.get("steps"),
                  "seconds":elapsed,"reason":report.get("reason"),"model_calls":report.get("model_calls"),
-                 "success":code==0 and report.get("completed") is True and receipt==(case["steps"],0)
+                 "success":code==0 and report.get("completed") is True and receipt==(case["steps"],0,True)
                    and report.get("steps")==case["steps"]}
             rows.append(row)
             print(json.dumps({"frozen_result":row}),flush=True)

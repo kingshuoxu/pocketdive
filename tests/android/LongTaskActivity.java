@@ -18,6 +18,7 @@ import org.json.JSONObject;
 public final class LongTaskActivity extends Activity {
     private JSONArray pages;
     private int index, wrong;
+    private String nonce;
     private LinearLayout root;
 
     @Override public void onCreate(Bundle state) {
@@ -26,6 +27,8 @@ public final class LongTaskActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         try {
+            nonce=getIntent().getStringExtra("receipt");
+            if(nonce==null || !nonce.matches("[a-f0-9]{32}")) throw new IllegalArgumentException();
             pages = new JSONArray(new String(Base64.decode(getIntent().getStringExtra("pages"), Base64.DEFAULT), "UTF-8"));
             if (pages.length()<1 || pages.length()>40) throw new IllegalArgumentException();
         } catch (Exception e) { finish(); return; }
@@ -50,12 +53,17 @@ public final class LongTaskActivity extends Activity {
         return t;
     }
 
+    private void receipt(int size) {
+        TextView label=label("TOUCHES "+index+" WRONG "+wrong,size);
+        label.setContentDescription("RECEIPT "+nonce+" TOUCHES "+index+" WRONG "+wrong);
+    }
+
     private void render() {
         root.removeAllViews();
         try {
             if(index==pages.length()) {
                 label("SUMMARY",38);
-                label("TOUCHES "+index+" WRONG "+wrong,22);
+                receipt(22);
                 return;
             }
             JSONObject page=pages.getJSONObject(index);
@@ -71,12 +79,11 @@ public final class LongTaskActivity extends Activity {
                 b.setOnClickListener(v -> {
                     if(!option.equals(page.optString("correct"))) wrong++;
                     index++;
-                    Log.i("PocketDiveTask","RECEIPT touches="+index+" wrong="+wrong);
+                    Log.i("PocketDiveTask","RECEIPT "+nonce+" touches="+index+" wrong="+wrong);
                     render();
                 });
             }
-            TextView receipt=label("TOUCHES "+index+" WRONG "+wrong,20);
-            receipt.setContentDescription("TOUCHES "+index+" WRONG "+wrong);
+            receipt(20);
         } catch(Exception e) { throw new IllegalStateException(e); }
     }
 }

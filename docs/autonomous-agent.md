@@ -60,5 +60,5 @@ deepseek-flash` mode. Read the credential from the private process environment
 `POCKETDIVE_DEEPSEEK_KEY`; never put it in source, CLI arguments, fixtures or
 logs. The only remote endpoint is DeepSeek's official HTTPS chat completions
 endpoint. It receives text-only synthetic goals/OCR, never screenshot pixels,
-and the CLI caps calls at 35 by default. The external model is not reached by
+and the CLI caps external calls at 12 with a cumulative input and generated-token budget. The external model is not reached by
 the default local mode. Public CI runs local models only and never receives a DeepSeek credential. External API tests are restricted to private execution environments with explicitly configured temporary process credentials; do not add a repository secret for this purpose.

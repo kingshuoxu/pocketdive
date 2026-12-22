@@ -154,3 +154,19 @@ class AgentTest(unittest.TestCase):
         self.assertNotIn(b"synthetic-unit-token",req.data)
         with self.assertRaisesRegex(SafeStop,"budget"):
             planner.prepare("Finish at summary")
+
+    def test_reversed_operator_assignment_fails_closed(self):
+        from autonomous import validate_contract
+        for goal in ("set Volume to Quiet","Quiet for Volume","Quiet as the Volume","Volume = Quiet"):
+            with self.subTest(goal=goal):
+                with self.assertRaisesRegex(SafeStop,"reverses"):
+                    validate_contract({"criteria":[{"subject":"quiet","value":"volume"}]},goal)
+                self.assertEqual(validate_contract({"criteria":[{"subject":"volume","value":"quiet"}]},goal),
+                                 {"volume":"quiet"})
+
+    def test_independent_receipt_never_uses_previous_run(self):
+        from tools.long_task_acceptance import parse_android_receipt
+        old='<hierarchy><node content-desc="RECEIPT old TOUCHES 10 WRONG 0"/><node text="SUMMARY"/></hierarchy>'
+        self.assertEqual(parse_android_receipt(old,"new"),(-1,-1,False))
+        now='<hierarchy><node content-desc="RECEIPT new TOUCHES 2 WRONG 1"/><node text="SUMMARY"/></hierarchy>'
+        self.assertEqual(parse_android_receipt(now,"new"),(2,1,True))

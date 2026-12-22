@@ -103,6 +103,12 @@ def validate_contract(raw,goal):
         if (not subject or not value or subject not in normalized or value not in normalized
             or subject in criteria or subject==value):
             raise SafeStop("criterion not grounded in the operator goal")
+        def relation(a,b):
+            a,b=re.escape(a),re.escape(b)
+            return re.search(r"(?:^|[^\w])(?:"+a+r"\s*(?:=|to|为|是)\s*"+b+
+                             r"|"+b+r"\s+(?:for|as(?: the)?)\s+"+a+r")(?:$|[^\w])",normalized)
+        if relation(value,subject) and not relation(subject,value):
+            raise SafeStop("criterion reverses an explicit operator assignment")
         criteria[subject]=value
     return criteria
 
@@ -113,7 +119,10 @@ class LocalPlanner:
         self.provider=provider
         self.model=model
         self.vision_model=vision_model
-        self.max_calls=max_calls
+        self.max_calls=min(max_calls,12) if provider=="deepseek" else max_calls
+        self.input_bytes=0
+        self.output_budget=0
+        self.usage={}
         self.key=None
         if provider=="deepseek":
             if model not in {"deepseek-flash","deepseek-v4-pro"} or vision_model:
@@ -126,7 +135,8 @@ class LocalPlanner:
             self.url=endpoint(url)
         else:
             raise SafeStop("unknown planner provider")
-        self.opener=request.build_opener(request.ProxyHandler({}),NoRedirect())
+        self.opener=(request.build_opener(NoRedirect()) if provider=="deepseek"
+                     else request.build_opener(request.ProxyHandler({}),NoRedirect()))
         self.calls=self.vision_calls=0
         self.criteria={}
         self.completed=set()
@@ -134,8 +144,13 @@ class LocalPlanner:
     def _call(self,policy,state,frame=None,output=96):
         if self.calls>=self.max_calls:
             raise SafeStop("planner call budget exhausted")
-        if len(state.encode())>24000:
+        size=len(state.encode())+len(policy.encode())
+        if size>24000:
             raise SafeStop("planner input exceeds bound")
+        if self.provider=="deepseek" and (self.input_bytes+size>24000 or self.output_budget+output>2500):
+            raise SafeStop("external token/input budget exhausted")
+        self.input_bytes+=size
+        self.output_budget+=output
         content=state
         if frame is not None:
             if not self.vision_model or self.provider!="local":
@@ -156,7 +171,11 @@ class LocalPlanner:
             body=response.read(1_000_001)
         if len(body)>1_000_000:
             raise SafeStop("planner response exceeds bound")
-        return json.loads(json.loads(body)["choices"][0]["message"]["content"])
+        parsed=json.loads(body)
+        for k,v in parsed.get("usage",{}).items():
+            if k in {"prompt_tokens","completion_tokens","total_tokens","prompt_cache_hit_tokens","prompt_cache_miss_tokens"} and type(v) is int and v>=0:
+                self.usage[k]=self.usage.get(k,0)+v
+        return json.loads(parsed["choices"][0]["message"]["content"])
 
     def prepare(self,goal):
         raw=self._call(
@@ -478,14 +497,14 @@ def main():
         result=run_goal(device,source,planner,args.goal,args.lang,args.max_steps,args.seconds,args.done_label,
                         emit=lambda text: print(text,flush=True),authorize=args.authorize_sandbox)
         print(json.dumps({**result,"seconds":round(time.monotonic()-start,2),
-                          "model_calls":planner.calls,"vision_calls":planner.vision_calls,
+                          "model_calls":planner.calls,"vision_calls":planner.vision_calls,"usage":planner.usage,
                           "capture":args.capture,"segment_restarts":getattr(source,"restarts",0)},ensure_ascii=False),flush=True)
         if args.authorize_sandbox and not result.get("completed"):
             return 1
         return 0
     except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as error:
         print(json.dumps({"completed":False,"reason":str(error),"model_calls":planner.calls,
-                          "vision_calls":planner.vision_calls},ensure_ascii=False),flush=True)
+                          "vision_calls":planner.vision_calls,"usage":planner.usage},ensure_ascii=False),flush=True)
         return 1
     finally:
         if hasattr(source,"close"):

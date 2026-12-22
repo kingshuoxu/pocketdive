@@ -12,6 +12,7 @@ final class LongTask: UIResponder, UIApplicationDelegate {
     private let controller = UIViewController()
     private let stack = UIStackView()
     private var pages: [Page] = []
+    private var nonce = ""
     private var index = 0
     private var wrong = 0
 
@@ -20,8 +21,11 @@ final class LongTask: UIResponder, UIApplicationDelegate {
         let args = ProcessInfo.processInfo.arguments
         guard let flag = args.firstIndex(of: "--pages"), args.count > flag + 1,
               let data = Data(base64Encoded: args[flag+1]),
+              let receiptFlag = args.firstIndex(of: "--receipt"), args.count > receiptFlag + 1,
               let decoded = try? JSONDecoder().decode([Page].self, from: data),
               !decoded.isEmpty, decoded.count <= 40 else { return false }
+        nonce = args[receiptFlag+1]
+        guard nonce.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return false }
         pages = decoded
         controller.view.backgroundColor = .white
         controller.overrideUserInterfaceStyle = .light
@@ -59,7 +63,7 @@ final class LongTask: UIResponder, UIApplicationDelegate {
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         if index == pages.count {
             label("SUMMARY",38,"task-heading")
-            label("TOUCHES \(index) WRONG \(wrong)",22,"task-receipt")
+            label("TOUCHES \(index) WRONG \(wrong)",22,"task-receipt-"+nonce)
             return
         }
         let page = pages[index]
@@ -78,6 +82,6 @@ final class LongTask: UIResponder, UIApplicationDelegate {
             },for: .touchUpInside)
             stack.addArrangedSubview(button)
         }
-        label("TOUCHES \(index) WRONG \(wrong)",22,"task-receipt")
+        label("TOUCHES \(index) WRONG \(wrong)",22,"task-receipt-"+nonce)
     }
 }
