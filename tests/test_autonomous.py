@@ -357,6 +357,37 @@ class AgentTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"receipt"):
                 launch_ios("test",case,"fresh")
 
+    def test_ios_wda_compilation_and_launch_are_separate_on_same_simulator(self):
+        from tools.long_task_acceptance import wda_project, prebuild_wda, connect_ios_wda
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            home=Path(d)/"appium"
+            project=home/"node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj"
+            project.mkdir(parents=True)
+            (project/"project.pbxproj").write_text("test")
+            self.assertEqual(wda_project(home),project)
+            derived=Path(d)/"derived"
+            with patch("tools.long_task_acceptance.subprocess.run") as compiler:
+                with self.assertRaisesRegex(RuntimeError,"runner app is missing"):
+                    prebuild_wda("sim",project,derived)
+                products=derived/"Build/Products"
+                (products/"Debug-iphonesimulator/WebDriverAgentRunner-Runner.app").mkdir(parents=True)
+                (products/"WebDriverAgentRunner_iphonesimulator-arm64.xctestrun").write_text("test")
+                prebuild_wda("sim",project,derived)
+            cmd=compiler.call_args.args[0]
+            self.assertIn("build-for-testing",cmd)
+            self.assertNotIn("test-without-building",cmd)
+            self.assertIn("platform=iOS Simulator,id=sim",cmd)
+            with patch("tools.long_task_acceptance.request",return_value={"sessionId":"sid"}) as req:
+                self.assertEqual(connect_ios_wda("sim",derived),"sid")
+            caps=req.call_args.args[1]["capabilities"]["alwaysMatch"]
+            self.assertTrue(caps["appium:usePrebuiltWDA"])
+            self.assertEqual(caps["appium:derivedDataPath"],str(derived))
+            self.assertEqual(caps["appium:udid"],"sim")
+            self.assertFalse(caps["appium:autoLaunch"])
+            self.assertGreater(req.call_args.kwargs["timeout"],caps["appium:wdaLaunchTimeout"]/1000)
+
     def test_precompiled_wrong_goal_rejected_before_input(self):
         import tempfile,json
         from pathlib import Path

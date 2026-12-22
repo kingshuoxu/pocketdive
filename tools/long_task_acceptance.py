@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import uuid
 import subprocess
+import tempfile
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -72,9 +73,58 @@ def verify_android(args,nonce):
     adb(args,"shell","rm",target,timeout=10)
     return parse_android_receipt(xml,nonce)
 
+def wda_project(appium_home):
+    # Resolve the pinned XCUITest driver's installed WDA, not an unrelated
+    # downloaded project. npm may hoist the dependency.
+    modules=Path(appium_home)/"node_modules"
+    candidates=[modules/"appium-webdriveragent"/"WebDriverAgent.xcodeproj",
+                modules/"appium-xcuitest-driver"/"node_modules"/"appium-webdriveragent"/"WebDriverAgent.xcodeproj"]
+    found=[p.resolve() for p in candidates if (p/"project.pbxproj").is_file()]
+    unique=list(dict.fromkeys(found))
+    if len(unique)!=1:
+        raise RuntimeError("could not resolve exactly one installed WDA Xcode project")
+    return unique[0]
+
+
+def prebuild_wda(simulator,project,derived):
+    # Split compilation from the WDA launch on the exact same simulator/SDK.
+    # Appium can then execute test-without-building using these products.
+    started=time.monotonic()
+    print(json.dumps({"ios_startup":"wda_build_started","simulator":simulator}),flush=True)
+    subprocess.run(["xcodebuild","build-for-testing","-project",str(project),
+                    "-derivedDataPath",str(derived),"-scheme","WebDriverAgentRunner",
+                    "-destination","platform=iOS Simulator,id="+simulator,
+                    "-parallel-testing-enabled","NO","CODE_SIGNING_ALLOWED=NO"],
+                   check=True,timeout=480)
+    products=Path(derived)/"Build"/"Products"
+    xctestruns=list(products.glob("*.xctestrun"))
+    runner=products/"Debug-iphonesimulator"/"WebDriverAgentRunner-Runner.app"
+    if not xctestruns or not runner.is_dir():
+        raise RuntimeError("WDA build returned but test-run metadata or runner app is missing")
+    print(json.dumps({"ios_startup":"wda_build_ready","seconds":round(time.monotonic()-started,2),
+                      "test_run_files":len(xctestruns)}),flush=True)
+
+
+def connect_ios_wda(simulator,derived):
+    started=time.monotonic()
+    print(json.dumps({"ios_startup":"wda_launch_started"}),flush=True)
+    response=request("/session",{"capabilities":{"alwaysMatch":{
+        "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":simulator,
+        "appium:bundleId":BUNDLE,"appium:isHeadless":True,"appium:noReset":True,
+        "appium:autoLaunch":False,"appium:forceAppLaunch":False,"appium:skipLogCapture":True,
+        "appium:derivedDataPath":str(derived),"appium:usePrebuiltWDA":True,"appium:showXcodeLog":True,
+        "appium:mjpegServerPort":9100,"appium:wdaStartupRetries":1,"appium:wdaLaunchTimeout":360000,
+        "appium:newCommandTimeout":900}}},timeout=430)
+    sid=response["sessionId"]
+    print(json.dumps({"ios_startup":"wda_ready","seconds":round(time.monotonic()-started,2)}),flush=True)
+    return sid
+
+
 def launch_ios(sid,case,nonce,restart=False):
     # Launch through the already-started XCUITest session rather than a
     # separate simctl process (which can block before WDA is connected).
+    started=time.monotonic()
+    print(json.dumps({"ios_startup":"fixture_launch_started"}),flush=True)
     route="/session/"+sid+"/execute/sync"
     if restart:
         request(route,{"script":"mobile: terminateApp","args":[{"bundleId":BUNDLE}]},timeout=60)
@@ -86,6 +136,7 @@ def launch_ios(sid,case,nonce,restart=False):
     # Fresh nonce/zero touches is a harness precondition, never planner input.
     if verify_ios(sid,nonce)!=(0,0,False):
         raise RuntimeError("fresh fixture receipt missing or already touched")
+    print(json.dumps({"ios_startup":"fixture_ready","seconds":round(time.monotonic()-started,2)}),flush=True)
 
 
 def verify_ios(sid,nonce):
@@ -124,20 +175,19 @@ def main():
     if args.provider=="deepseek": cases=cases[:1]
     nonces=[uuid.uuid4().hex for _ in cases]
     sid=None
-    if args.simulator:
-        subprocess.run(["xcrun","simctl","install",args.simulator,str(args.fixture.resolve())],check=True,timeout=90)
-        print("Installed fixture; creating XCUITest session before app launch",flush=True)
-        response=request("/session",{"capabilities":{"alwaysMatch":{
-            "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":args.simulator,
-            "appium:bundleId":BUNDLE,"appium:isHeadless":True,"appium:noReset":True,
-            "appium:autoLaunch":False,"appium:forceAppLaunch":False,"appium:skipLogCapture":True,
-            "appium:mjpegServerPort":9100,"appium:wdaStartupRetries":1,"appium:wdaLaunchTimeout":150000,
-            "appium:newCommandTimeout":900}}},timeout=280)
-        sid=response["sessionId"]
-        request("/session/"+sid+"/appium/settings",{"settings":{"screenshotQuality":0,
-                 "mjpegServerFramerate":8,"mjpegServerScreenshotQuality":85}})
+    wda_dir=None
     rows=[]
     try:
+        if args.simulator:
+            install_started=time.monotonic()
+            subprocess.run(["xcrun","simctl","install",args.simulator,str(args.fixture.resolve())],check=True,timeout=90)
+            print(json.dumps({"ios_startup":"fixture_installed","seconds":round(time.monotonic()-install_started,2)}),flush=True)
+            home=Path(os.environ.get("APPIUM_HOME",str(Path.home()/".appium")))
+            wda_dir=tempfile.TemporaryDirectory(prefix="pocketdive-wda-")
+            prebuild_wda(args.simulator,wda_project(home),Path(wda_dir.name))
+            sid=connect_ios_wda(args.simulator,Path(wda_dir.name))
+            request("/session/"+sid+"/appium/settings",{"settings":{"screenshotQuality":0,
+                     "mjpegServerFramerate":8,"mjpegServerScreenshotQuality":85}})
         for i,case in enumerate(cases):
             print("Starting frozen "+case["id"],flush=True)
             try:
@@ -158,7 +208,10 @@ def main():
             rows.append(row)
             print(json.dumps({"frozen_result":row}),flush=True)
     finally:
-        if sid: request("/session/"+sid,method="DELETE")
+        try:
+            if sid: request("/session/"+sid,method="DELETE")
+        finally:
+            if wda_dir: wda_dir.cleanup()
     print(json.dumps({"platform":"android" if args.serial else "ios","shard":args.shard,"case_index":args.case_index,
                       "success":sum(r["success"] for r in rows),"total":len(rows),"rows":rows}),flush=True)
     return int(not all(r["success"] for r in rows))

@@ -46,3 +46,20 @@ images independently recognize the same unique next goal subject and value
 and tapped label must be absent, and scene pixels must still corroborate.
 Unstructured navigation retains exact OCR agreement; uncertain taps are never
 replayed. Frozen goal data and model output are unchanged.
+
+## Third run: verified semantic recovery; isolate WDA startup
+
+[Run 51010144810, attempt 2](https://github.com/kingshuoxu/pocketdive/actions/runs/51010144810/attempts/2)
+completed the 14-step iOS task (14 independent taps, zero wrong, 253.22 s).
+Two transitions used the new dual-source goal-anchor evidence, rather than
+full OCR-signature equality. The 26-step case did not reach input: WDA's
+HTTP port was unavailable while session creation timed out. Android's four
+cases passed and the 70 regular tests passed on this revision.
+
+The next run separates the pinned WDA Xcode compilation from session startup,
+using a fresh DerivedData directory on the exact simulator and Appium's
+prebuilt-WDA capability (see the [XCUITest driver 10.43 guide](https://appium.github.io/appium-xcuitest-driver/10.43/guides/run-prebuilt-wda/)).
+It logs timed fixture install, WDA build, WDA launch, session readiness, and
+fresh fixture receipt stages. The agent still cannot act before all readiness
+checks, and the original frozen model criteria remain unchanged. No API key
+is used. The longer launch limit is a bounded infrastructure allowance only.
