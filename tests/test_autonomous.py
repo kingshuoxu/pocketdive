@@ -170,3 +170,60 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(parse_android_receipt(old,"new"),(-1,-1,False))
         now='<hierarchy><node content-desc="RECEIPT new TOUCHES 2 WRONG 1"/><node text="SUMMARY"/></hierarchy>'
         self.assertEqual(parse_android_receipt(now,"new"),(2,1,True))
+
+    def test_custom_https_provider_is_text_only_by_default(self):
+        from autonomous import LocalPlanner
+        import io,json,os
+        from unittest.mock import Mock
+        with patch.dict(os.environ,{"POCKETDIVE_MODEL_API_KEY":"dummy-unit-token"}):
+            planner=LocalPlanner("https://models.example/v1","user-model",provider="openai-compatible")
+            self.assertNotIn("POCKETDIVE_MODEL_API_KEY",os.environ)
+        planner.opener=Mock()
+        planner.opener.open.return_value.__enter__=Mock(return_value=io.BytesIO(
+            json.dumps({"choices":[{"message":{"content":'{"criteria":[]}'}}]}).encode()))
+        planner.opener.open.return_value.__exit__=Mock(return_value=False)
+        planner.prepare("Finish on summary")
+        req=planner.opener.open.call_args.args[0]
+        self.assertEqual(req.full_url,"https://models.example/v1/chat/completions")
+        self.assertEqual(req.headers["Authorization"],"Bearer dummy-unit-token")
+        payload=json.loads(req.data)
+        self.assertEqual(payload["model"],"user-model")
+        self.assertNotIn("thinking",payload)
+        self.assertIsInstance(payload["messages"][1]["content"],str)
+        self.assertNotIn(b"dummy-unit-token",req.data)
+
+    def test_custom_remote_vision_requires_explicit_permission(self):
+        from autonomous import LocalPlanner
+        from unittest.mock import patch
+        import os
+        with patch.dict(os.environ,{"POCKETDIVE_MODEL_API_KEY":"dummy-unit-token"}):
+            with self.assertRaisesRegex(SafeStop,"requires --allow-remote-vision"):
+                LocalPlanner("https://models.example/v1","user-model","my-vlm",provider="openai-compatible")
+
+    def test_remote_fallback_image_sent_only_when_requested(self):
+        from autonomous import LocalPlanner
+        from pocket_dive import Frame
+        from unittest.mock import Mock
+        import io,json,os
+        with patch.dict(os.environ,{"POCKETDIVE_MODEL_API_KEY":"dummy-unit-token"}):
+            planner=LocalPlanner("https://models.example/v1","user-model", "my-vlm",
+                                 provider="openai-compatible",allow_remote_vision=True,json_mode="prompt-only")
+        planner.opener=Mock()
+        responses=[{"action":"vision"},{"action":"tap","id":2}]
+        def response(*a,**k):
+            result=Mock()
+            result.__enter__=Mock(return_value=io.BytesIO(json.dumps({"choices":[{"message":{
+                "content":json.dumps(responses.pop(0))}}]}).encode()))
+            result.__exit__=Mock(return_value=False)
+            return result
+        planner.opener.open.side_effect=response
+        items=self.pages(2)[0]
+        decision,item=planner.decision("Select the choice",items,[],Frame(1,1,b"\xff\xff\xff"))
+        self.assertEqual((decision,item.id),("tap",2))
+        calls=[json.loads(c.args[0].data) for c in planner.opener.open.call_args_list]
+        self.assertEqual(calls[0]["model"],"user-model")
+        self.assertIsInstance(calls[0]["messages"][1]["content"],str)
+        self.assertEqual(calls[1]["model"],"my-vlm")
+        self.assertIn("data:image/png;base64,",calls[1]["messages"][1]["content"][1]["image_url"]["url"])
+        self.assertNotIn("response_format",calls[0])
+        self.assertEqual(planner.vision_calls,1)

@@ -1,13 +1,13 @@
 # PocketDive
 
-一个面向自有 Android App 的视觉操作原型，受 Skydive 的实时交互启发，与 OpenAI Skydive 无关联。当前是电脑通过 USB 连接 Android 的 CLI，不是独立手机 App。
+一个面向自有 Android App 的视觉操作原型，受 Skydive 的实时交互启发，与 OpenAI Skydive 无关联。当前是电脑端 CLI，不是独立手机 App。Android 支持 ADB，iOS 为授权 Appium 测试设备预览。
 
 **连续画面 → 最新一帧 → 本机 OCR 优先 → 可选轻量图标定位 → VLM 兜底 → 审核后操作**
 
 - ADB 连续输出 H.264，FFmpeg 解码；只留最新帧，不让旧帧排队，不写入录屏文件。
 - 单步点击有明确目标时，Tesseract 高置信、唯一匹配即可定位；不调用模型。还可选用同一目标的 PNG 模板定位无字图标。视觉模型兜底时同时收到图片和 OCR，可按唯一匹配的 OCR 文字定位按钮，也可建议坐标点击、滑动或停止。
 - 默认只观察。实际点击须显式加 `--apply` 并逐步确认；只接受指定测试包在前台、竖屏尺寸匹配且复核帧未变化的操作。Ctrl-C 停止。
-- 首版不支持语音、键盘输入、后台操作、手机端独立运行、付费 API 或跨 App 自动化。iOS 只提供测试设备接口（见下文）。
+- 首版不支持语音、键盘输入、后台操作、手机端独立运行或跨 App 自动化。外部模型 API 为用户自选的显式选项，费用由用户的模型账户承担。iOS 只提供测试设备接口（见下文）。
 
 ## 本地运行
 
@@ -29,7 +29,7 @@ python3 pocket_dive.py --serial YOUR_SERIAL --package com.example.yourtestapp \
 
 可选的 [OmniParser 试验与接法](docs/omniparser-trial.md)：不命中时交给本地图标检测和描述，之后才用通用 VLM。`--target-region` 可限定明确指定的象限。
 
-指定一个支持图片输入、兼容 Chat Completions 的**本机**模型服务得到动作建议：
+指定一个支持图片输入、兼容 Chat Completions 的本机模型服务得到动作建议：
 支持 JSON Schema 的模型服务可以加 `--structured-json`，不符合格式的输出不会触发手势。
 
 ```sh
@@ -43,7 +43,28 @@ python3 pocket_dive.py --serial YOUR_SERIAL --package com.example.yourtestapp \
 
 若系统的 H.264 录屏不出帧，可显式加 `--capture screencap` 逐次取 PNG。这不是视频流，速度和连续性不同。
 
-截图只发送给指定的回环地址，不跟随重定向。这个限制不约束你启动的本机模型服务如何处理请求，请仅使用自己控制的离线服务。CLI 不输出 OCR 内容；不要在任务或测试画面放入真实私人信息。
+默认截图只发给用户指定的回环地址，不跟随重定向。本机模型服务如何处理请求取决于它自身；请使用自己控制的服务。不要在任务或测试画面放入真实私人信息。
+
+### 自带大模型（BYOM）
+
+用户可以自选 OpenAI-compatible Chat Completions 服务，包括本机 Ollama/LM Studio 或自己的 HTTPS API 服务。模型名和 Base URL 由用户配置，PocketDive 不内置任何 API Key，不需要在 GitHub 增加 Secret。
+
+- **自主长任务（实验）**：本机 OCR 观察、用户自选的文本模型拆解目标，然后逐步校验。默认不把截图发给外部文本模型。
+- **远程视觉兜底（可选）**：需要显式设置视觉模型和 `--allow-remote-vision`，仅在 OCR 无法完成定位、模型请求视觉帮助时才发送图片。可能产生 API 费用并把测试图像交给该服务；建议使用合成测试数据。
+- **本机模型**：保持回环地址，无需 API Key。
+
+在 Bash 中私下读取 Key 到环境变量（输入不回显；不要把 Key 放在 CLI 参数、配置文件或脚本）：
+
+```sh
+read -r -s -p 'API Key: ' POCKETDIVE_MODEL_API_KEY; echo
+export POCKETDIVE_MODEL_API_KEY
+python3 autonomous.py --serial emulator-5554 --package com.example.pocketdive \
+  --provider openai-compatible --planner-url https://YOUR_PROVIDER/v1 \
+  --planner-model YOUR_TEXT_MODEL --goal 'Set Theme to Solar and finish on SUMMARY'
+unset POCKETDIVE_MODEL_API_KEY
+```
+
+上述默认只给出首个提案；要在项目自带的专用模拟器测试 App 中执行实验任务，请按 [自主任务说明](docs/autonomous-agent.md) 显式授权。远程单步 VLM 用法见同一文档；iOS 实际输入仍受当前测试接口边界限制。不同 API 的兼容性和支持的模型能力由供应商决定。
 
 ## 验证
 
@@ -75,5 +96,4 @@ python3 tools/android_acceptance.py --serial emulator-5554 --output ./fixture-re
 ### iOS 测试设备（预览）
 
 [连接 Appium XCUITest](docs/ios-test-device.md)。这是电脑端测试接口，不是独立
-iPhone App。首版从授权测试会话逐次取截图，支持 OCR 提案、人工确认一次点击和
-结果验证；Android 的 H.264 视频链路不受影响。
+iPhone App。单步从授权测试会话取无损截图，并支持 OCR 提案、人工确认一次点击及结果验证；实验自主接口支持 WDA MJPEG 连续观察，但尚不证明通用 iPhone 自动化。

@@ -20,7 +20,7 @@ from locator import label_key, ocr_labels
 from mjpeg import jpeg_parts
 from pocket_dive import (Android, IOSTestDevice, Latest, NoRedirect,
     AmbiguousVisualTarget, GestureDeliveryUnknown, codec_agrees, decoder, endpoint,
-    frame_from, norm, ocr, check_lossless_target, stop_child)
+    frame_from, norm, ocr, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
 
 ANDROID_FIXTURE = "com.example.pocketdive"
 IOS_FIXTURE = "com.example.pocketdive.iosfixture"
@@ -114,28 +114,40 @@ def validate_contract(raw,goal):
 
 
 class LocalPlanner:
-    """Text-only local or explicit DeepSeek provider; no secret-bearing custom URL."""
-    def __init__(self, url, model, vision_model=None, provider="local", max_calls=35):
+    """Local, fixed DeepSeek or user-selected HTTPS Chat Completions planner."""
+    def __init__(self, url, model, vision_model=None, provider="local", max_calls=35,
+                 allow_remote_vision=False, json_mode="json-object", key_env=None):
         self.provider=provider
         self.model=model
         self.vision_model=vision_model
-        self.max_calls=min(max_calls,12) if provider=="deepseek" else max_calls
+        self.max_calls=min(max_calls,12) if provider!="local" else max_calls
+        self.allow_remote_vision=allow_remote_vision
+        self.json_mode=json_mode
+        if json_mode not in {"json-object","prompt-only"}:
+            raise SafeStop("invalid JSON mode")
         self.input_bytes=0
         self.output_budget=0
         self.usage={}
         self.key=None
         if provider=="deepseek":
-            if model not in {"deepseek-flash","deepseek-v4-pro"} or vision_model:
+            if model not in {"deepseek-flash","deepseek-v4-pro"} or vision_model or allow_remote_vision:
                 raise SafeStop("external benchmark is text-only with an allowlisted DeepSeek model")
             self.url="https://api.deepseek.com/chat/completions"
-            self.key=os.environ.pop("POCKETDIVE_DEEPSEEK_KEY",None)
-            if not self.key:
-                raise SafeStop("DeepSeek credential is not configured")
+            self.key=take_model_key(key_env or "POCKETDIVE_DEEPSEEK_KEY")
+        elif provider=="openai-compatible":
+            if vision_model and not allow_remote_vision:
+                raise SafeStop("remote vision model requires --allow-remote-vision")
+            if allow_remote_vision and not vision_model:
+                raise SafeStop("remote vision permission requires a vision model")
+            self.url=remote_chat_endpoint(url)
+            self.key=take_model_key(key_env or "POCKETDIVE_MODEL_API_KEY")
         elif provider=="local":
+            if allow_remote_vision or key_env:
+                raise SafeStop("remote vision permission or credential env name is only meaningful for an HTTPS provider")
             self.url=endpoint(url)
         else:
             raise SafeStop("unknown planner provider")
-        self.opener=(request.build_opener(NoRedirect()) if provider=="deepseek"
+        self.opener=(request.build_opener(NoRedirect()) if provider!="local"
                      else request.build_opener(request.ProxyHandler({}),NoRedirect()))
         self.calls=self.vision_calls=0
         self.criteria={}
@@ -147,24 +159,30 @@ class LocalPlanner:
         size=len(state.encode())+len(policy.encode())
         if size>24000:
             raise SafeStop("planner input exceeds bound")
-        if self.provider=="deepseek" and (self.input_bytes+size>24000 or self.output_budget+output>2500):
+        if self.provider!="local" and (self.input_bytes+size>24000 or self.output_budget+output>2500):
             raise SafeStop("external token/input budget exhausted")
         self.input_bytes+=size
         self.output_budget+=output
         content=state
         if frame is not None:
-            if not self.vision_model or self.provider!="local":
+            if not self.vision_model or (self.provider!="local" and not self.allow_remote_vision):
                 raise SafeStop("visual fallback unavailable")
+            png=frame.png()
+            if self.provider!="local" and (self.vision_calls>=2 or len(png)>4_000_000):
+                raise SafeStop("remote image budget exhausted")
             self.vision_calls+=1
             content=[{"type":"text","text":state},{"type":"image_url","image_url":{
-                "url":"data:image/png;base64,"+base64.b64encode(frame.png()).decode()}}]
+                "url":"data:image/png;base64,"+base64.b64encode(png).decode()}}]
         self.calls+=1
         payload={"model":self.vision_model if frame is not None else self.model,"temperature":0,
                  "max_tokens":output,"response_format":{"type":"json_object"},
                  "messages":[{"role":"system","content":policy},{"role":"user","content":content}]}
         headers={"Content-Type":"application/json"}
+        if self.json_mode=="prompt-only":
+            payload.pop("response_format",None)
         if self.key:
             headers["Authorization"]="Bearer "+self.key
+        if self.provider=="deepseek":
             payload["thinking"]={"type":"disabled"}
         req=request.Request(self.url,json.dumps(payload).encode(),headers)
         with self.opener.open(req,timeout=45) as response:
@@ -475,7 +493,10 @@ def main():
     p.add_argument("--goal",required=True)
     p.add_argument("--done-label")
     p.add_argument("--planner-model",required=True)
-    p.add_argument("--provider",choices=["local","deepseek"],default="local")
+    p.add_argument("--provider",choices=["local","deepseek","openai-compatible"],default="local")
+    p.add_argument("--json-mode",choices=["json-object","prompt-only"],default="json-object")
+    p.add_argument("--api-key-env",help="credential environment variable name, never the key itself")
+    p.add_argument("--allow-remote-vision",action="store_true")
     p.add_argument("--max-model-calls",type=int,default=35)
     p.add_argument("--planner-url",default="http://127.0.0.1:8080/v1")
     p.add_argument("--vision-model")
@@ -487,7 +508,8 @@ def main():
     args=p.parse_args()
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
-    planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls)
+    planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
+                         args.allow_remote_vision,args.json_mode,args.api_key_env)
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()
