@@ -61,6 +61,7 @@ deepseek-flash` mode. Read the credential from the private process environment
 logs. The only remote endpoint is DeepSeek's official HTTPS chat completions
 endpoint. It receives text-only synthetic goals/OCR, never screenshot pixels,
 and the CLI caps calls at 35 by default. The external model is not reached by
-the default local mode. The public workflow is manually dispatched only;
-external execution requires an encrypted secret configured by the repository
-owner, and starts with a single shard per platform (two tasks each).
+the default local mode. The public workflow runs local inference on ordinary prototype-branch pushes.
+External execution requires an encrypted secret configured by the repository
+owner and an explicit external-test branch or manual external dispatch.
+It starts with a single shard per platform (two tasks each).

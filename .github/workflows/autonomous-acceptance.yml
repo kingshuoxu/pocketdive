@@ -1,5 +1,8 @@
 name: Autonomous frozen mobile tasks
 on:
+  push:
+    branches: [autonomous-agent-prototype, autonomous-api-test]
+    paths: ['autonomous.py', 'tools/long_task_acceptance.py', '.github/workflows/autonomous-acceptance.yml', 'tests/long/**']
   workflow_dispatch:
     inputs:
       provider:
@@ -25,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        shard: ${{ fromJSON(inputs.shard == 'all' && '[0,1,2]' || format('[{0}]',inputs.shard)) }}
+        shard: ${{ fromJSON(github.event_name == 'push' && '[0]' || (inputs.shard == 'all' && '[0,1,2]' || format('[{0}]',inputs.shard))) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -68,9 +71,9 @@ jobs:
         if: runner.os == 'Linux'
         env:
           SHARD: ${{ matrix.shard }}
-          PROVIDER: ${{ inputs.provider }}
-          SUITE: ${{ inputs.suite }}
-          POCKETDIVE_DEEPSEEK_KEY: ${{ inputs.provider == 'deepseek' && secrets.POCKETDIVE_DEEPSEEK_KEY || '' }}
+          PROVIDER: ${{ github.ref_name == 'autonomous-api-test' && 'deepseek' || inputs.provider || 'local' }}
+          SUITE: ${{ inputs.suite || 'v2' }}
+          POCKETDIVE_DEEPSEEK_KEY: ${{ (github.ref_name == 'autonomous-api-test' || inputs.provider == 'deepseek') && secrets.POCKETDIVE_DEEPSEEK_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -109,9 +112,9 @@ jobs:
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           SHARD: ${{ matrix.shard }}
-          PROVIDER: ${{ inputs.provider }}
-          SUITE: ${{ inputs.suite }}
-          POCKETDIVE_DEEPSEEK_KEY: ${{ inputs.provider == 'deepseek' && secrets.POCKETDIVE_DEEPSEEK_KEY || '' }}
+          PROVIDER: ${{ github.ref_name == 'autonomous-api-test' && 'deepseek' || inputs.provider || 'local' }}
+          SUITE: ${{ inputs.suite || 'v2' }}
+          POCKETDIVE_DEEPSEEK_KEY: ${{ (github.ref_name == 'autonomous-api-test' || inputs.provider == 'deepseek') && secrets.POCKETDIVE_DEEPSEEK_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
