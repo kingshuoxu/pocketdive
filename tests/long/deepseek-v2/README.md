@@ -29,3 +29,20 @@ verified. Neither iOS task completed. The follow-up gives WDA a bounded longer
 observation window and logs rejection categories, but still never retries a
 dispatched tap and refuses empty OCR as completion evidence. Re-run the same
 frozen contracts without altering the model output or using a provider key.
+
+## Second run and semantic recovery
+
+[Run 51004362119](https://github.com/kingshuoxu/pocketdive/actions/runs/51004362119)
+again passed 4/4 Android tasks (79 real touches, zero wrong). iOS launch and
+terminate both timed out on one runner; the other reached one correct tap,
+then failed on five OCR-signature mismatches despite pixel scene agreement.
+
+The next revision launches the fixture through an established XCUITest session
+and checks the independent, fresh nonce with zero touches before starting the
+agent. It retains both continuous video and lossless native-image evidence.
+When unrelated text differs, a structured goal may proceed only if both
+images independently recognize the same unique next goal subject and value
+(at matching locations), or the explicit terminal anchor. The previous state
+and tapped label must be absent, and scene pixels must still corroborate.
+Unstructured navigation retains exact OCR agreement; uncertain taps are never
+replayed. Frozen goal data and model output are unchanged.

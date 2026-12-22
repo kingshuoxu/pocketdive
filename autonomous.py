@@ -404,6 +404,54 @@ def explicit_region(goal,item):
     return item.region if stated==[item.region] else None
 
 
+def transition_evidence(planner, prior, tapped, video_items, native_items, wanted):
+    """Classify a changed, pixel-corroborated scene without trusting incidental OCR.
+
+    Exact agreement remains sufficient for general navigation. For a goal
+    contract, both sources may independently prove the same next setting and
+    value (or the explicit terminal label). Every anchor must be unique; no
+    fuzzy match, inferred coordinate or fixture-specific name is used.
+    """
+    before=signature(prior)
+    v_sig,n_sig=signature(video_items),signature(native_items)
+    if not v_sig or not n_sig or v_sig==before or n_sig==before:
+        return None
+    if any(c.text==tapped.text for c in (*video_items,*native_items)):
+        return None
+    if v_sig==n_sig:
+        return "exact"
+    criteria=getattr(planner,"criteria",None)
+    if not isinstance(criteria,dict):
+        return None
+
+    def unique(items,text):
+        matches=[c for c in items if c.text==text]
+        return matches[0] if len(matches)==1 else None
+
+    def both(text):
+        v,n=unique(video_items,text),unique(native_items,text)
+        # Same unique visible label at the same approximate position. Pixel
+        # agreement is independently required by the caller.
+        return v is not None and n is not None and abs(v.x-n.x)<=12 and abs(v.y-n.y)<=12
+
+    current=[k for k,value in criteria.items() if value==tapped.text and unique(prior,k)]
+    if len(current)!=1:
+        return None
+    if wanted and wanted not in before and both(wanted):
+        return "terminal-anchor"
+    previous=set(c.text for c in prior)
+    pending=set(criteria)-getattr(planner,"completed",set())-set(current)
+    def visible_subjects(items):
+        return {c.text for c in items if c.text in pending}
+    subjects=visible_subjects(video_items)
+    if len(subjects)!=1 or subjects!=visible_subjects(native_items):
+        return None
+    subject=next(iter(subjects))
+    if subject in previous or not both(subject) or not both(criteria[subject]):
+        return None
+    return "goal-anchors"
+
+
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
              authorize=False):
     end = time.monotonic()+seconds
@@ -481,6 +529,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         verify_start=time.monotonic()
         limit=min(end,verify_start+getattr(source,"verification_seconds",16))
         rejected={"stale_frame":0,"empty_ocr":0,"old_state":0,"visual_mismatch":0,"ocr_mismatch":0}
+        last_ocr_mismatch=None
         while time.monotonic()<limit:
             seq, timestamp, after = source.next(seq,max(.1,limit-time.monotonic()))
             if time.monotonic()-timestamp>3:
@@ -498,8 +547,12 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if not codec_agrees(after,now):
                 rejected["visual_mismatch"]+=1
                 continue
-            if signature(candidates(now,lang))!=signature(changed):
+            native_items=candidates(now,lang)
+            evidence=transition_evidence(planner,items,item,changed,native_items,wanted)
+            if evidence is None:
                 rejected["ocr_mismatch"]+=1
+                last_ocr_mismatch={"video_labels":[c.text for c in changed][:16],
+                                   "native_labels":[c.text for c in native_items][:16]}
                 continue
             verified=True
             if hasattr(planner,"mark_verified"):
@@ -507,11 +560,12 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             history.append({"tap":item.text,"new_labels":[c.text for c in changed][:16]})
             emit(json.dumps({"verified_step":applied,"tap":item.text,"new_labels":history[-1]["new_labels"],
                              "verification_seconds":round(time.monotonic()-verify_start,2),
+                             "transition_evidence":evidence,
                              "rejected_observations":rejected},ensure_ascii=False))
             break
         if not verified:
             emit(json.dumps({"verification_failed":applied,"seconds":round(time.monotonic()-verify_start,2),
-                             "rejected_observations":rejected}))
+                             "rejected_observations":rejected,"last_ocr_mismatch":last_ocr_mismatch},ensure_ascii=False))
             raise SafeStop("dispatched tap outcome unverified; not retried")
     raise SafeStop("task deadline or gesture budget exhausted")
 

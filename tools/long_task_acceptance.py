@@ -72,21 +72,21 @@ def verify_android(args,nonce):
     adb(args,"shell","rm",target,timeout=10)
     return parse_android_receipt(xml,nonce)
 
-def launch_ios(args,case,nonce,restart=False):
+def launch_ios(sid,case,nonce,restart=False):
+    # Launch through the already-started XCUITest session rather than a
+    # separate simctl process (which can block before WDA is connected).
+    route="/session/"+sid+"/execute/sync"
     if restart:
-        subprocess.run(["xcrun","simctl","terminate",args.simulator,BUNDLE],timeout=60,capture_output=True)
-    command=["xcrun","simctl","launch",args.simulator,BUNDLE,"--pages",payload(case),
-             "--receipt",nonce]
-    try:
-        subprocess.run(command,timeout=180,check=True)
-    except subprocess.TimeoutExpired:
-        # Setup only: no agent session or gesture has begun for this fixture.
-        # Terminate and launch afresh with the same independent receipt nonce.
-        print("Fixture launch timed out; restarting disposable fixture once",flush=True)
-        subprocess.run(["xcrun","simctl","terminate",args.simulator,BUNDLE],timeout=60,
-                       capture_output=True)
-        subprocess.run(command,timeout=180,check=True)
-    time.sleep(.8)
+        request(route,{"script":"mobile: terminateApp","args":[{"bundleId":BUNDLE}]},timeout=60)
+    request(route,{"script":"mobile: launchApp","args":[{"bundleId":BUNDLE,
+             "arguments":["--pages",payload(case),"--receipt",nonce]}]},timeout=180)
+    active=request(route,{"script":"mobile: activeAppInfo","args":[]},timeout=30)
+    if not isinstance(active,dict) or active.get("bundleId")!=BUNDLE:
+        raise RuntimeError("fresh fixture not in foreground")
+    # Fresh nonce/zero touches is a harness precondition, never planner input.
+    if verify_ios(sid,nonce)!=(0,0,False):
+        raise RuntimeError("fresh fixture receipt missing or already touched")
+
 
 def verify_ios(sid,nonce):
     tree=ET.fromstring(request("/session/"+sid+"/source",timeout=30))
@@ -126,11 +126,11 @@ def main():
     sid=None
     if args.simulator:
         subprocess.run(["xcrun","simctl","install",args.simulator,str(args.fixture.resolve())],check=True,timeout=90)
-        launch_ios(args,cases[0],nonces[0])
+        print("Installed fixture; creating XCUITest session before app launch",flush=True)
         response=request("/session",{"capabilities":{"alwaysMatch":{
             "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":args.simulator,
             "appium:bundleId":BUNDLE,"appium:isHeadless":True,"appium:noReset":True,
-            "appium:forceAppLaunch":False,"appium:skipLogCapture":True,
+            "appium:autoLaunch":False,"appium:forceAppLaunch":False,"appium:skipLogCapture":True,
             "appium:mjpegServerPort":9100,"appium:wdaStartupRetries":1,"appium:wdaLaunchTimeout":150000,
             "appium:newCommandTimeout":900}}},timeout=280)
         sid=response["sessionId"]
@@ -142,7 +142,7 @@ def main():
             print("Starting frozen "+case["id"],flush=True)
             try:
                 if args.serial: launch_android(args,case,nonces[i])
-                elif i: launch_ios(args,case,nonces[i],restart=True)
+                else: launch_ios(sid,case,nonces[i],restart=bool(i))
                 code,report,elapsed=run(args,case,sid)
             except (subprocess.SubprocessError,RuntimeError,ValueError,OSError) as e:
                 code,report,elapsed=1,{"reason":str(e)[:300]},None

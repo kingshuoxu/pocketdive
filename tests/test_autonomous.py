@@ -279,6 +279,84 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(planner.calls,0)
             self.assertEqual(planner.completed,{"theme","density"})
 
+    def test_contract_transition_tolerates_only_incidental_ocr_differences(self):
+        from autonomous import transition_evidence, LocalPlanner
+        planner=LocalPlanner("http://127.0.0.1:8080/v1","test")
+        planner.criteria={"theme":"green","density":"compact","layout":"grid"}
+        def labels(*values):
+            return [Candidate(i+1,text,400,100+i*120) for i,text in enumerate(values)]
+        prior=labels("theme","green","blue")
+        tapped=prior[1]
+        v=labels("density","compact","wide","updated")
+        n=labels("density","compact","wide","updaled")
+        def evidence(first,second):
+            return transition_evidence(planner,prior,tapped,first,second,"summary")
+
+        self.assertEqual(evidence(v,n),"goal-anchors")
+        self.assertEqual(evidence(n,v),"goal-anchors")
+        self.assertIsNone(evidence(v,labels("density","wide","updated")))
+        self.assertIsNone(evidence(v,labels("density","compact","compact")))
+        self.assertIsNone(evidence(v,labels("density","compact","layout","grid")))
+        self.assertIsNone(evidence(v,labels("density","compact","green")))
+        self.assertIsNone(evidence(v,prior))
+        self.assertIsNone(evidence(v,[]))
+        self.assertIsNone(evidence(v,[Candidate(1,"density",400,100),Candidate(2,"compact",900,220)]))
+        self.assertIsNone(evidence(labels("unrelated","different"),labels("unrelated","noise")))
+        self.assertIsNone(evidence(labels("theme","compact","wide"),n))
+        self.assertEqual(evidence(labels("summary","updated"),labels("summary","updaled")),"terminal-anchor")
+        self.assertIsNone(evidence(labels("summary","updated"),labels("not done","updated")))
+        self.assertIsNone(transition_evidence(FixturePlanner(),prior,tapped,v,n,"summary"))
+
+    def test_contract_agent_continues_when_independent_anchors_agree(self):
+        from autonomous import LocalPlanner
+        planner=LocalPlanner("http://127.0.0.1:8080/v1","test")
+        planner.prepare=lambda goal: None
+        planner.criteria={"theme":"green","density":"compact"}
+        phone=FakePhone([])
+        phone.screenshot=lambda:("native",phone.stage)
+        def click(frame,action):
+            self.assertEqual(frame,phone.screenshot())
+            phone.taps.append(action)
+            phone.stage+=1
+        phone.act=click
+        class Stream:
+            seq=0
+            def next(self,since,seconds):
+                self.seq+=1
+                return self.seq,time.monotonic(),("video",phone.stage)
+        pages=[["theme","green","blue"],["density","compact","wide"],["summary"]]
+        def recognize(frame,lang):
+            source,stage=frame
+            texts=pages[stage]+(["footnote" if source=="video" else "f00tnote"] if stage==1 else [])
+            return [Candidate(i+1,text,400,100+120*i) for i,text in enumerate(texts)]
+        with patch("autonomous.candidates",side_effect=recognize), \
+             patch("autonomous.codec_agrees",side_effect=lambda x,y:x[1]==y[1]), \
+             patch("autonomous.check_lossless_target"):
+            result=run_goal(phone,Stream(),planner,"Set theme to green; set density to compact; finish on SUMMARY",
+                            "eng",2,20,emit=lambda message:None,authorize=True)
+        self.assertTrue(result["completed"])
+        self.assertEqual(len(phone.taps),2)
+        self.assertEqual(planner.completed,{"theme","density"})
+        self.assertEqual(planner.calls,0)
+
+    def test_ios_launch_uses_xcuitest_and_fresh_nonce(self):
+        from tools.long_task_acceptance import launch_ios, BUNDLE
+        from unittest.mock import Mock
+        case={"pages":[{"title":"Setting","options":["yes","no"],"correct":"yes"}]}
+        transport=Mock(side_effect=[False,None,{"bundleId":BUNDLE}])
+        with patch("tools.long_task_acceptance.request",transport), \
+             patch("tools.long_task_acceptance.verify_ios",return_value=(0,0,False)) as receipt:
+            launch_ios("test",case,"fresh",restart=True)
+        calls=[entry.args[1] for entry in transport.call_args_list]
+        self.assertEqual([call["script"] for call in calls],
+                         ["mobile: terminateApp","mobile: launchApp","mobile: activeAppInfo"])
+        self.assertEqual(calls[1]["args"][0]["arguments"][-2:],["--receipt","fresh"])
+        receipt.assert_called_once_with("test","fresh")
+        with patch("tools.long_task_acceptance.request",side_effect=[None,{"bundleId":BUNDLE}]), \
+             patch("tools.long_task_acceptance.verify_ios",return_value=(1,0,False)):
+            with self.assertRaisesRegex(RuntimeError,"receipt"):
+                launch_ios("test",case,"fresh")
+
     def test_precompiled_wrong_goal_rejected_before_input(self):
         import tempfile,json
         from pathlib import Path
