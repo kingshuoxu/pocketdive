@@ -1,0 +1,66 @@
+[
+  {
+    "case": "v2-task-3",
+    "expected": 14,
+    "success": true,
+    "correct": 14,
+    "extra": 0,
+    "seconds": 3.96,
+    "calls": 1,
+    "usage": {
+      "prompt_tokens": 182,
+      "completion_tokens": 142,
+      "total_tokens": 324,
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 182
+    }
+  },
+  {
+    "case": "v2-task-4",
+    "expected": 18,
+    "success": true,
+    "correct": 18,
+    "extra": 0,
+    "seconds": 3.7,
+    "calls": 1,
+    "usage": {
+      "prompt_tokens": 200,
+      "completion_tokens": 174,
+      "total_tokens": 374,
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 200
+    }
+  },
+  {
+    "case": "v2-task-5",
+    "expected": 21,
+    "success": true,
+    "correct": 21,
+    "extra": 0,
+    "seconds": 3.18,
+    "calls": 1,
+    "usage": {
+      "prompt_tokens": 233,
+      "completion_tokens": 204,
+      "total_tokens": 437,
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 233
+    }
+  },
+  {
+    "case": "v2-task-6",
+    "expected": 26,
+    "success": true,
+    "correct": 26,
+    "extra": 0,
+    "seconds": 3.2,
+    "calls": 1,
+    "usage": {
+      "prompt_tokens": 231,
+      "completion_tokens": 253,
+      "total_tokens": 484,
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 231
+    }
+  }
+]

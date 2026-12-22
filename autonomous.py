@@ -5,6 +5,8 @@ import argparse
 import base64
 from dataclasses import dataclass
 import io
+import hashlib
+from pathlib import Path
 import json
 import os
 import re
@@ -247,6 +249,37 @@ class LocalPlanner:
         return kind,item
 
 
+class ContractPlanner:
+    """An unordered, goal-bound criteria artifact; never calls a model or reads a key."""
+    def __init__(self,path):
+        with Path(path).open("rb") as f:
+            data=f.read(65_537)
+        if len(data)>65_536:
+            raise SafeStop("goal contract exceeds bound")
+        self.packet=json.loads(data)
+        if (not isinstance(self.packet,dict) or set(self.packet)!={"schema","goal_sha256","criteria"} or
+                type(self.packet["schema"]) is not int or self.packet["schema"]!=1):
+            raise SafeStop("invalid precompiled goal contract")
+        self.criteria={}
+        self.completed=set()
+        self.calls=self.vision_calls=0
+        self.usage={}
+
+    def prepare(self,goal):
+        if self.packet["goal_sha256"]!=hashlib.sha256(goal.encode()).hexdigest():
+            raise SafeStop("precompiled contract belongs to a different goal")
+        self.criteria=validate_contract({"criteria":self.packet["criteria"]},goal)
+
+    pick_criterion=LocalPlanner.pick_criterion
+    mark_verified=LocalPlanner.mark_verified
+
+    def decision(self,goal,items,history,frame):
+        item=self.pick_criterion(items)
+        # No prerecorded taps or route, and no online fallback. When the
+        # currently visible OCR state is insufficient, halt rather than guess.
+        return ("tap",item) if item else ("stop",None)
+
+
 class MjpegLatest:
     def __init__(self, port):
         self.conn = HTTPConnection("127.0.0.1",port,timeout=8)
@@ -477,7 +510,7 @@ def require_test_device(device, args):
             raise SafeStop("cannot verify disposable iOS simulator session")
         caps=caps.get("capabilities",caps)
         udid=caps.get("udid") or caps.get("appium:udid")
-        booted=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","booted","-j"],timeout=10))
+        booted=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","booted","-j"],timeout=40))
         if not any(d.get("udid")==udid and d.get("state")=="Booted" for group in booted["devices"].values() for d in group):
             raise SafeStop("session not bound to a booted local simulator")
 
@@ -492,7 +525,8 @@ def main():
     p.add_argument("--package",required=True)
     p.add_argument("--goal",required=True)
     p.add_argument("--done-label")
-    p.add_argument("--planner-model",required=True)
+    p.add_argument("--planner-model")
+    p.add_argument("--goal-contract",type=Path,help="validated unordered goal contract; completely offline execution")
     p.add_argument("--provider",choices=["local","deepseek","openai-compatible"],default="local")
     p.add_argument("--json-mode",choices=["json-object","prompt-only"],default="json-object")
     p.add_argument("--api-key-env",help="credential environment variable name, never the key itself")
@@ -508,8 +542,18 @@ def main():
     args=p.parse_args()
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
-    planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
-                         args.allow_remote_vision,args.json_mode,args.api_key_env)
+    if args.goal_contract:
+        if args.planner_model or args.provider!="local" or args.vision_model or args.allow_remote_vision or args.api_key_env:
+            p.error("precompiled contract is offline; do not specify a model or credential options")
+        # Neither input capture tools nor test-device commands inherit credentials in this mode.
+        os.environ.pop("POCKETDIVE_MODEL_API_KEY",None)
+        os.environ.pop("POCKETDIVE_DEEPSEEK_KEY",None)
+        planner=ContractPlanner(args.goal_contract)
+    else:
+        if not args.planner_model:
+            p.error("specify --planner-model or --goal-contract")
+        planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
+                             args.allow_remote_vision,args.json_mode,args.api_key_env)
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()
@@ -520,7 +564,7 @@ def main():
                         emit=lambda text: print(text,flush=True),authorize=args.authorize_sandbox)
         print(json.dumps({**result,"seconds":round(time.monotonic()-start,2),
                           "model_calls":planner.calls,"vision_calls":planner.vision_calls,"usage":planner.usage,
-                          "capture":args.capture,"segment_restarts":getattr(source,"restarts",0)},ensure_ascii=False),flush=True)
+                          "plan_source":"precompiled" if args.goal_contract else "model","capture":args.capture,"segment_restarts":getattr(source,"restarts",0)},ensure_ascii=False),flush=True)
         if args.authorize_sandbox and not result.get("completed"):
             return 1
         return 0

@@ -118,3 +118,15 @@ or template match bypasses the VLM. User authorization is still required for
 sending a gesture; replay cannot send input, and actual iOS inputs remain
 OCR-only in the original reviewed CLI. Only send synthetic or knowingly
 authorized content to user-selected external services.
+
+### Precompiled goal contracts
+
+To separate a private planner credential from a public/emulator executor, pass
+`--goal-contract path/to/contract.json` instead of a model. A version-1
+contract contains only `{"schema":1,"goal_sha256":"...","criteria":[{"subject":"...","value":"..."}]}`,
+with SHA-256 of the exact UTF-8 user goal. Criteria are unordered and grounded
+in the goal; route/coordinate fields or a mismatched goal are rejected. The
+executor will not contact a model and stops if OCR cannot uniquely resolve the
+current criterion. This is appropriate for portable bounded configuration
+plans, not arbitrary visual navigation. The private DeepSeek plan experiment
+and frozen artifacts are described in [the synthetic trial](../tests/long/deepseek-v2/README.md).

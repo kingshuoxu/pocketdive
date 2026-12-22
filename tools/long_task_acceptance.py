@@ -21,7 +21,13 @@ def run(args, case, sid=None):
         common=["--serial",args.serial,"--package","com.example.pocketdive"]
     else:
         common=["--ios-session",sid,"--package",BUNDLE]
-    command=[sys.executable,"autonomous.py",*common,"--planner-model","deepseek-flash" if args.provider=="deepseek" else "local-qwen", "--provider",args.provider, "--max-model-calls","35",
+    if args.contracts_dir:
+        contract=args.contracts_dir.resolve()/(case["id"]+".json")
+        planner=["--goal-contract",str(contract)]
+    else:
+        planner=["--planner-model","deepseek-flash" if args.provider=="deepseek" else "local-qwen",
+                 "--provider",args.provider,"--max-model-calls","35"]
+    command=[sys.executable,"autonomous.py",*common,*planner,
         "--goal",case["goal"],"--max-steps","30","--seconds","780","--authorize-sandbox"]
     started=time.monotonic()
     environment=dict(os.environ)
@@ -87,11 +93,16 @@ def main():
     g.add_argument("--serial")
     g.add_argument("--simulator")
     p.add_argument("--fixture",type=Path)
-    p.add_argument("--shard",type=int,choices=range(3),required=True)
+    group=p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--shard",type=int,choices=range(3))
+    group.add_argument("--case-index",type=int,choices=range(6))
+    p.add_argument("--contracts-dir",type=Path)
     p.add_argument("--suite",choices=["v1","v2"],default="v1")
     p.add_argument("--provider",choices=["local","deepseek"],default="local")
     args=p.parse_args()
     args.key=os.environ.pop("POCKETDIVE_DEEPSEEK_KEY","")
+    if args.contracts_dir and args.provider!="local":
+        p.error("contract verification is offline")
     if args.provider=="deepseek" and not args.key:
         p.error("missing DeepSeek credential")
     raw=(ROOT/f"tests/long/holdout-{args.suite}.json").read_bytes()
@@ -99,7 +110,8 @@ def main():
         "v2":"a98ae4c6d0958bd8a158febde36c5b04ef12908b951c540c6d530605c59db433"}
     if hashlib.sha256(raw).hexdigest()!=expected[args.suite]:
         raise RuntimeError("frozen cases changed")
-    cases=json.loads(raw)[args.shard*2:args.shard*2+2]
+    all_cases=json.loads(raw)
+    cases=[all_cases[args.case_index]] if args.case_index is not None else all_cases[args.shard*2:args.shard*2+2]
     if args.provider=="deepseek": cases=cases[:1]
     nonces=[uuid.uuid4().hex for _ in cases]
     sid=None
@@ -130,7 +142,7 @@ def main():
             except (RuntimeError,ValueError,OSError,subprocess.SubprocessError):
                 receipt=(-1,-1,False)
             row={"case":case["id"],"required_steps":case["steps"],"touches":receipt[0],"wrong":receipt[1],"native_terminal":receipt[2],
-                 "agent_completed":report.get("completed") is True,"agent_steps":report.get("steps"),
+                 "agent_completed":report.get("completed") is True,"agent_steps":report.get("steps"),"plan_source":report.get("plan_source"),
                  "seconds":elapsed,"reason":report.get("reason"),"model_calls":report.get("model_calls"),
                  "success":code==0 and report.get("completed") is True and receipt==(case["steps"],0,True)
                    and report.get("steps")==case["steps"]}
@@ -138,7 +150,7 @@ def main():
             print(json.dumps({"frozen_result":row}),flush=True)
     finally:
         if sid: request("/session/"+sid,method="DELETE")
-    print(json.dumps({"platform":"android" if args.serial else "ios","shard":args.shard,
+    print(json.dumps({"platform":"android" if args.serial else "ios","shard":args.shard,"case_index":args.case_index,
                       "success":sum(r["success"] for r in rows),"total":len(rows),"rows":rows}),flush=True)
     return int(not all(r["success"] for r in rows))
 

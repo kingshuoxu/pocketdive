@@ -227,3 +227,43 @@ class AgentTest(unittest.TestCase):
         self.assertIn("data:image/png;base64,",calls[1]["messages"][1]["content"][1]["image_url"]["url"])
         self.assertNotIn("response_format",calls[0])
         self.assertEqual(planner.vision_calls,1)
+
+    def test_precompiled_contract_executes_criteria_not_route(self):
+        import hashlib,json,tempfile
+        from pathlib import Path
+        from autonomous import ContractPlanner
+        goal="Set Theme to Green, Density to Compact; finish on SUMMARY"
+        packet={"schema":1,"goal_sha256":hashlib.sha256(goal.encode()).hexdigest(),
+                "criteria":[{"subject":"density","value":"compact"},{"subject":"theme","value":"green"}]}
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"contract.json";path.write_text(json.dumps(packet))
+            planner=ContractPlanner(path)
+            pages=[[Candidate(1,"theme",400,100),Candidate(2,"green",400,400),Candidate(3,"blue",400,700)],
+                   [Candidate(1,"density",400,100),Candidate(2,"wide",400,400),Candidate(3,"compact",400,700)],
+                   [Candidate(1,"summary",400,200)]]
+            phone=FakePhone(pages)
+            result=self.execute(phone,planner=planner,goal=goal)
+            self.assertEqual(result["steps"],2)
+            self.assertEqual([h["tap"] for h in result["history"]],["green","compact"])
+            self.assertEqual(planner.calls,0)
+            self.assertEqual(planner.completed,{"theme","density"})
+
+    def test_precompiled_wrong_goal_rejected_before_input(self):
+        import tempfile,json
+        from pathlib import Path
+        from autonomous import ContractPlanner
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"contract.json"
+            path.write_text(json.dumps({"schema":1,"goal_sha256":"bad","criteria":[]}))
+            with self.assertRaisesRegex(SafeStop,"different goal"):
+                ContractPlanner(path).prepare("Finish at summary")
+
+    def test_precompiled_contract_can_never_contain_tap_route(self):
+        import tempfile,json
+        from pathlib import Path
+        from autonomous import ContractPlanner
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"contract.json"
+            path.write_text(json.dumps({"schema":1,"goal_sha256":"bad","criteria":[],"route":[{"x":10,"y":20}]}))
+            with self.assertRaisesRegex(SafeStop,"invalid precompiled"):
+                ContractPlanner(path)

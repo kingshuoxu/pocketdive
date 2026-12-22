@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "goal_sha256": "02ee2e624325d9c42cc521ced448c9891760cabb46d3f9a3624ab191de631569",
+  "criteria": [
+    {
+      "subject": "badge",
+      "value": "dot"
+    },
+    {
+      "subject": "borders",
+      "value": "square"
+    },
+    {
+      "subject": "cursor",
+      "value": "block"
+    },
+    {
+      "subject": "date",
+      "value": "short"
+    },
+    {
+      "subject": "grouping",
+      "value": "week"
+    },
+    {
+      "subject": "header",
+      "value": "plain"
+    },
+    {
+      "subject": "history",
+      "value": "keep"
+    },
+    {
+      "subject": "navigation",
+      "value": "sidebar"
+    },
+    {
+      "subject": "notes",
+      "value": "separate"
+    },
+    {
+      "subject": "notifications",
+      "value": "silent"
+    },
+    {
+      "subject": "orientation",
+      "value": "landscape"
+    },
+    {
+      "subject": "search",
+      "value": "exact"
+    },
+    {
+      "subject": "storage",
+      "value": "local"
+    },
+    {
+      "subject": "wallpaper",
+      "value": "cloud"
+    }
+  ]
+}

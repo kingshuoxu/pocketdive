@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "goal_sha256": "896605e5c1fa3a1017b4933781eec7d96b3f87d90402f2fb94aadd1c75e2b857",
+  "criteria": [
+    {
+      "subject": "alignment",
+      "value": "left"
+    },
+    {
+      "subject": "badge",
+      "value": "count"
+    },
+    {
+      "subject": "borders",
+      "value": "square"
+    },
+    {
+      "subject": "contrast",
+      "value": "soft"
+    },
+    {
+      "subject": "cursor",
+      "value": "beam"
+    },
+    {
+      "subject": "date",
+      "value": "short"
+    },
+    {
+      "subject": "export",
+      "value": "pdf"
+    },
+    {
+      "subject": "header",
+      "value": "plain"
+    },
+    {
+      "subject": "marker",
+      "value": "circle"
+    },
+    {
+      "subject": "navigation",
+      "value": "tabs"
+    },
+    {
+      "subject": "notes",
+      "value": "separate"
+    },
+    {
+      "subject": "notifications",
+      "value": "silent"
+    },
+    {
+      "subject": "numbers",
+      "value": "whole"
+    },
+    {
+      "subject": "paper",
+      "value": "letter"
+    },
+    {
+      "subject": "profile",
+      "value": "personal"
+    },
+    {
+      "subject": "schedule",
+      "value": "morning"
+    },
+    {
+      "subject": "search",
+      "value": "broad"
+    },
+    {
+      "subject": "selection",
+      "value": "multiple"
+    },
+    {
+      "subject": "speed",
+      "value": "fast"
+    },
+    {
+      "subject": "storage",
+      "value": "portable"
+    },
+    {
+      "subject": "wallpaper",
+      "value": "cloud"
+    }
+  ]
+}
