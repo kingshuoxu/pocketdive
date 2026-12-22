@@ -281,6 +281,7 @@ class ContractPlanner:
 
 
 class MjpegLatest:
+    verification_seconds = 40
     def __init__(self, port):
         self.conn = HTTPConnection("127.0.0.1",port,timeout=8)
         self.cv = threading.Condition()
@@ -475,23 +476,42 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         # the live stream AND corroborated by a lossless screenshot. The next
         # decision receives this observation, not a precomputed route.
         verified=False
-        limit=min(end,time.monotonic()+16)
+        # WDA captures and decodes full-resolution JPEG/PNG on the host. Allow
+        # a bounded longer observation window there, never a second gesture.
+        verify_start=time.monotonic()
+        limit=min(end,verify_start+getattr(source,"verification_seconds",16))
+        rejected={"stale_frame":0,"empty_ocr":0,"old_state":0,"visual_mismatch":0,"ocr_mismatch":0}
         while time.monotonic()<limit:
             seq, timestamp, after = source.next(seq,max(.1,limit-time.monotonic()))
-            if time.monotonic()-timestamp>3: continue
+            if time.monotonic()-timestamp>3:
+                rejected["stale_frame"]+=1
+                continue
             changed=candidates(after,lang)
+            if not signature(changed):
+                rejected["empty_ocr"]+=1
+                continue
             if (signature(changed)==before or any(c.text==item.text for c in changed)):
+                rejected["old_state"]+=1
                 continue
             device.assert_foreground()
             now=device.screenshot()
-            if codec_agrees(after,now) and signature(candidates(now,lang))==signature(changed):
-                verified=True
-                if hasattr(planner,"mark_verified"):
-                    planner.mark_verified(items,item)
-                history.append({"tap":item.text,"new_labels":[c.text for c in changed][:16]})
-                emit(json.dumps({"verified_step":applied,"tap":item.text,"new_labels":history[-1]["new_labels"]},ensure_ascii=False))
-                break
+            if not codec_agrees(after,now):
+                rejected["visual_mismatch"]+=1
+                continue
+            if signature(candidates(now,lang))!=signature(changed):
+                rejected["ocr_mismatch"]+=1
+                continue
+            verified=True
+            if hasattr(planner,"mark_verified"):
+                planner.mark_verified(items,item)
+            history.append({"tap":item.text,"new_labels":[c.text for c in changed][:16]})
+            emit(json.dumps({"verified_step":applied,"tap":item.text,"new_labels":history[-1]["new_labels"],
+                             "verification_seconds":round(time.monotonic()-verify_start,2),
+                             "rejected_observations":rejected},ensure_ascii=False))
+            break
         if not verified:
+            emit(json.dumps({"verification_failed":applied,"seconds":round(time.monotonic()-verify_start,2),
+                             "rejected_observations":rejected}))
             raise SafeStop("dispatched tap outcome unverified; not retried")
     raise SafeStop("task deadline or gesture budget exhausted")
 

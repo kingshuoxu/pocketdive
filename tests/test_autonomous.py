@@ -95,6 +95,37 @@ class AgentTest(unittest.TestCase):
             self.execute(phone)
         self.assertEqual(len(phone.taps),1)
 
+    def test_post_tap_mismatch_is_not_retried(self):
+        phone=FakePhone(self.pages(2))
+        # Advance a synthetic monotonic clock while preserving the actual
+        # pre-input evidence and then repeatedly disagree on post-input frames.
+        ticks=iter(range(1000))
+        source=NativeSource(phone)
+        with patch("autonomous.time.monotonic",side_effect=lambda:next(ticks)), \
+             patch("autonomous.candidates",side_effect=lambda frame,lang:phone.pages[frame]), \
+             patch("autonomous.codec_agrees",side_effect=lambda first,second:first==second==0), \
+             patch("autonomous.check_lossless_target"):
+            messages=[]
+            with self.assertRaisesRegex(SafeStop,"dispatched tap outcome unverified"):
+                run_goal(phone,source,FixturePlanner(),"Configure and finish on SUMMARY","eng",
+                         30,100,emit=messages.append,authorize=True)
+        self.assertEqual(len(phone.taps),1)
+        self.assertTrue(any('"visual_mismatch":' in m for m in messages))
+
+    def test_blank_post_tap_frame_is_not_completion_evidence(self):
+        phone=FakePhone([self.pages(2)[0],[]])
+        ticks=iter(range(1000))
+        with patch("autonomous.time.monotonic",side_effect=lambda:next(ticks)), \
+             patch("autonomous.candidates",side_effect=lambda frame,lang:phone.pages[frame]), \
+             patch("autonomous.codec_agrees",return_value=True), \
+             patch("autonomous.check_lossless_target"):
+            messages=[]
+            with self.assertRaisesRegex(SafeStop,"dispatched tap outcome unverified"):
+                run_goal(phone,NativeSource(phone),FixturePlanner(),"Configure and finish on SUMMARY","eng",
+                         30,100,emit=messages.append,authorize=True)
+        self.assertEqual(len(phone.taps),1)
+        self.assertFalse(any('"verified_step"' in m for m in messages))
+
     def test_screen_change_before_dispatch_is_never_clicked(self):
         class Changing(FakePhone):
             def screenshot(self):

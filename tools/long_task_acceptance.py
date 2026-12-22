@@ -75,8 +75,17 @@ def verify_android(args,nonce):
 def launch_ios(args,case,nonce,restart=False):
     if restart:
         subprocess.run(["xcrun","simctl","terminate",args.simulator,BUNDLE],timeout=60,capture_output=True)
-    subprocess.run(["xcrun","simctl","launch",args.simulator,BUNDLE,"--pages",payload(case),
-                    "--receipt",nonce],timeout=90,check=True)
+    command=["xcrun","simctl","launch",args.simulator,BUNDLE,"--pages",payload(case),
+             "--receipt",nonce]
+    try:
+        subprocess.run(command,timeout=180,check=True)
+    except subprocess.TimeoutExpired:
+        # Setup only: no agent session or gesture has begun for this fixture.
+        # Terminate and launch afresh with the same independent receipt nonce.
+        print("Fixture launch timed out; restarting disposable fixture once",flush=True)
+        subprocess.run(["xcrun","simctl","terminate",args.simulator,BUNDLE],timeout=60,
+                       capture_output=True)
+        subprocess.run(command,timeout=180,check=True)
     time.sleep(.8)
 
 def verify_ios(sid,nonce):
