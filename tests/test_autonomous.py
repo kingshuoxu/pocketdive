@@ -388,6 +388,68 @@ class AgentTest(unittest.TestCase):
             self.assertFalse(caps["appium:autoLaunch"])
             self.assertGreater(req.call_args.kwargs["timeout"],caps["appium:wdaLaunchTimeout"]/1000)
 
+    def test_transient_ocr_timeout_reobserves_after_input_never_replays(self):
+        import subprocess
+        for phase,at in (("after-input-stream",1),("after-input-native",2),("terminal-native",4)):
+            with self.subTest(phase=phase):
+                phone=FakePhone(self.pages(1))
+                terminal_reads=0
+                logs=[]
+                def recognize(frame,lang):
+                    nonlocal terminal_reads
+                    if frame==1:
+                        terminal_reads+=1
+                        if terminal_reads==at:
+                            raise subprocess.TimeoutExpired(["tesseract","stdin"],12)
+                    return phone.pages[frame]
+                with patch("autonomous.candidates",side_effect=recognize), \
+                     patch("autonomous.codec_agrees",side_effect=lambda x,y:x==y), \
+                     patch("autonomous.check_lossless_target"):
+                    result=run_goal(phone,NativeSource(phone),FixturePlanner(),"Finish on SUMMARY",
+                                    "eng",1,20,emit=logs.append,authorize=True)
+                self.assertTrue(result["completed"])
+                self.assertEqual(len(phone.taps),1)
+                self.assertTrue(any('"ocr_timeout": "'+phase+'"' in row for row in logs))
+
+    def test_repeated_post_input_ocr_timeout_stops_without_duplicate_tap(self):
+        import subprocess
+        phone=FakePhone(self.pages(1))
+        logs=[]
+        def recognize(frame,lang):
+            if frame==1:
+                raise subprocess.TimeoutExpired(["tesseract","stdin"],12)
+            return phone.pages[frame]
+        with patch("autonomous.candidates",side_effect=recognize), \
+             patch("autonomous.codec_agrees",return_value=True), \
+             patch("autonomous.check_lossless_target"):
+            with self.assertRaisesRegex(SafeStop,"outcome unverified"):
+                run_goal(phone,NativeSource(phone),FixturePlanner(),"Finish on SUMMARY",
+                         "eng",1,20,emit=logs.append,authorize=True)
+        self.assertEqual(len(phone.taps),1)
+        self.assertEqual(sum('"ocr_timeout": "after-input-stream"' in row for row in logs),3)
+        self.assertFalse(any('"verified_step"' in row for row in logs))
+
+    def test_ocr_timeout_before_input_rechecks_fresh_state(self):
+        import subprocess
+        phone=FakePhone(self.pages(1))
+        with patch("autonomous.candidates",side_effect=lambda frame,lang:phone.pages[frame]), \
+             patch("autonomous.codec_agrees",return_value=True), \
+             patch("autonomous.check_lossless_target",side_effect=[subprocess.TimeoutExpired(["tesseract"],12),None]):
+            result=run_goal(phone,NativeSource(phone),FixturePlanner(),"Finish on SUMMARY",
+                            "eng",1,20,emit=lambda x:None,authorize=True)
+        self.assertTrue(result["completed"])
+        self.assertEqual(len(phone.taps),1)
+
+    def test_unrelated_subprocess_timeout_is_not_retried(self):
+        import subprocess
+        phone=FakePhone(self.pages(1))
+        with patch("autonomous.candidates",side_effect=subprocess.TimeoutExpired(["ffmpeg"],12)) as read:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_goal(phone,NativeSource(phone),FixturePlanner(),"Finish on SUMMARY",
+                         "eng",1,20,emit=lambda x:None,authorize=True)
+        self.assertEqual(read.call_count,1)
+        self.assertEqual(phone.taps,[])
+
     def test_precompiled_wrong_goal_rejected_before_input(self):
         import tempfile,json
         from pathlib import Path

@@ -63,3 +63,19 @@ It logs timed fixture install, WDA build, WDA launch, session readiness, and
 fresh fixture receipt stages. The agent still cannot act before all readiness
 checks, and the original frozen model criteria remain unchanged. No API key
 is used. The longer launch limit is a bounded infrastructure allowance only.
+
+## Fourth run: 26 correct touches, terminal OCR timeout
+
+[Run 51019399916, job 158246874582](https://github.com/kingshuoxu/pocketdive/actions/runs/51019399916/job/158246874582)
+confirmed WDA build (174.52s), session readiness (37.48s) and fresh fixture
+receipt (10.1s). The iOS agent dispatched 26 taps; the independent native
+receipt confirmed 26 correct, zero wrong, and the terminal screen. The
+controller verified 25 transitions and then stopped because the Tesseract
+read timed out after the 26th tap. Strict agent acceptance therefore failed
+(554.29s overall); the native receipt alone was not used to claim success.
+
+The next revision allows bounded recovery of read-only OCR subprocess
+timeouts by capturing a fresh observation. This applies before input,
+after input, and during terminal confirmation; it never resends an already
+dispatched action or accepts missing evidence. Other subprocess timeouts
+remain errors. The same dual-source checks and frozen criteria are retained.

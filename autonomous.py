@@ -452,6 +452,12 @@ def transition_evidence(planner, prior, tapped, video_items, native_items, wante
     return "goal-anchors"
 
 
+def is_ocr_timeout(error):
+    """Only the read-only Tesseract subprocess is eligible for retry."""
+    cmd=error.cmd
+    return isinstance(cmd,(tuple,list)) and bool(cmd) and Path(cmd[0]).name=="tesseract"
+
+
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
              authorize=False):
     end = time.monotonic()+seconds
@@ -462,12 +468,27 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     stale=0
     applied=0
     seen=set()
+    read_timeouts=0
+
+    def retry_observation(error,stage):
+        nonlocal read_timeouts
+        if not is_ocr_timeout(error):
+            raise error
+        read_timeouts+=1
+        emit(json.dumps({"ocr_timeout":stage,"attempt":read_timeouts,"step":applied}))
+        if read_timeouts>2 or time.monotonic()>=end:
+            raise SafeStop("OCR observation budget exhausted; no new gesture") from error
+
     while time.monotonic()<end and applied<=max_steps:
         if hasattr(source,"between_steps"):
             source.between_steps()
         device.assert_foreground()
         _, frame = fresh(source)
-        items = candidates(frame,lang)
+        try:
+            items = candidates(frame,lang)
+        except subprocess.TimeoutExpired as error:
+            retry_observation(error,"before-decision")
+            continue
         if not items:
             raise SafeStop("OCR found no reliable text; no gesture")
         if wanted and sum(c.text==wanted for c in items)==1:
@@ -476,7 +497,12 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             native = device.screenshot()
             if not codec_agrees(frame,native):
                 raise SafeStop("completion screen changed")
-            if sum(c.text==wanted for c in candidates(native,lang))!=1:
+            try:
+                native_items=candidates(native,lang)
+            except subprocess.TimeoutExpired as error:
+                retry_observation(error,"terminal-native")
+                continue
+            if sum(c.text==wanted for c in native_items)!=1:
                 raise SafeStop("completion evidence not independently visible")
             return {"completed":True,"steps":applied,"evidence":wanted,"history":history}
         kind,item=planner.decision(goal,items,history,frame)
@@ -501,6 +527,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             continue
         try:
             check_lossless_target(args,native,{"action":"tap","x":item.x,"y":item.y})
+        except subprocess.TimeoutExpired as error:
+            retry_observation(error,"before-input-native")
+            continue
         except (AmbiguousVisualTarget,RuntimeError) as error:
             raise SafeStop("target not independently anchored") from error
         if device.screenshot()!=native:
@@ -517,6 +546,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         seen.add(edge)
         applied+=1
         stale=0
+        read_timeouts=0
         seq = source.seq
         emit(json.dumps({"proposal":item.text,"step":applied,"observed":[c.text for c in items]},ensure_ascii=False))
         device.act(native,{"action":"tap","x":item.x,"y":item.y})
@@ -528,14 +558,21 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         # a bounded longer observation window there, never a second gesture.
         verify_start=time.monotonic()
         limit=min(end,verify_start+getattr(source,"verification_seconds",16))
-        rejected={"stale_frame":0,"empty_ocr":0,"old_state":0,"visual_mismatch":0,"ocr_mismatch":0}
+        rejected={"stale_frame":0,"empty_ocr":0,"old_state":0,"visual_mismatch":0,"ocr_mismatch":0,"ocr_timeout":0}
         last_ocr_mismatch=None
         while time.monotonic()<limit:
             seq, timestamp, after = source.next(seq,max(.1,limit-time.monotonic()))
             if time.monotonic()-timestamp>3:
                 rejected["stale_frame"]+=1
                 continue
-            changed=candidates(after,lang)
+            try:
+                changed=candidates(after,lang)
+            except subprocess.TimeoutExpired as error:
+                if not is_ocr_timeout(error): raise
+                rejected["ocr_timeout"]+=1
+                emit(json.dumps({"ocr_timeout":"after-input-stream","attempt":rejected["ocr_timeout"],"step":applied}))
+                if rejected["ocr_timeout"]>2: break
+                continue
             if not signature(changed):
                 rejected["empty_ocr"]+=1
                 continue
@@ -547,7 +584,14 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if not codec_agrees(after,now):
                 rejected["visual_mismatch"]+=1
                 continue
-            native_items=candidates(now,lang)
+            try:
+                native_items=candidates(now,lang)
+            except subprocess.TimeoutExpired as error:
+                if not is_ocr_timeout(error): raise
+                rejected["ocr_timeout"]+=1
+                emit(json.dumps({"ocr_timeout":"after-input-native","attempt":rejected["ocr_timeout"],"step":applied}))
+                if rejected["ocr_timeout"]>2: break
+                continue
             evidence=transition_evidence(planner,items,item,changed,native_items,wanted)
             if evidence is None:
                 rejected["ocr_mismatch"]+=1
