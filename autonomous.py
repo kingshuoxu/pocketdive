@@ -21,7 +21,7 @@ from urllib import request
 from locator import label_key, ocr_labels
 from mjpeg import jpeg_parts
 from pocket_dive import (Android, IOSTestDevice, Latest, NoRedirect,
-    AmbiguousVisualTarget, GestureDeliveryUnknown, InputFrameChanged, codec_agrees, decoder, endpoint,
+    AmbiguousVisualTarget, GestureDeliveryUnknown, InputFrameChanged, NativeOCRObservation, codec_agrees, decoder, endpoint,
     frame_from, norm, ocr, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
 
 ANDROID_FIXTURE = "com.example.pocketdive"
@@ -45,7 +45,10 @@ class Candidate:
 
 
 def candidates(frame, lang):
-    words = ocr(frame, lang)
+    return candidates_from_words(frame,ocr(frame,lang))
+
+
+def candidates_from_words(frame, words):
     out = []
     for line in ocr_labels(words):
         if line.confidence >= 80 and 0 < len(line.text) <= 120:
@@ -478,8 +481,17 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     seen=set()
     read_timeouts=0
     ios=isinstance(device,IOSTestDevice)
-    def measure(phase,fn,*args):
-        return device.timed(phase,fn,*args) if ios else fn(*args)
+    # Only immediately preceding, independently verified video/native
+    # observations are eligible for reuse, and only on new exact-pixel frames.
+    # Native-source mode and Android retain their original OCR behavior.
+    reuse=ios and not isinstance(source,NativeSource)
+    previous_video=previous_native=None
+    def measure(phase,fn,*args,**kwargs):
+        return device.timed(phase,fn,*args,**kwargs) if ios else fn(*args,**kwargs)
+
+    def recognize_native(frame,language):
+        words=ocr(frame,language)
+        return candidates_from_words(frame,words),NativeOCRObservation(frame,language,words)
 
     def retry_observation(error,stage):
         nonlocal read_timeouts
@@ -495,8 +507,15 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             source.between_steps()
         device.assert_foreground()
         _, frame = measure("decision_frame_acquire",fresh,source)
+        prior_video,prior_native=previous_video,previous_native
+        # Consume once: retries must capture and recognize independently.
+        previous_video=previous_native=None
         try:
-            items = measure("decision_ocr",candidates,frame,lang)
+            if prior_video is not None and prior_video[0]==frame:
+                items=list(prior_video[1])
+                emit(json.dumps({"ocr_reuse":"decision_video","step":applied+1}))
+            else:
+                items = measure("decision_ocr",candidates,frame,lang)
         except subprocess.TimeoutExpired as error:
             retry_observation(error,"before-decision")
             continue
@@ -537,7 +556,13 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if stale>=3: raise SafeStop("screen continually changes; no gesture")
             continue
         try:
-            measure("target_ocr_and_duplicate_guard",check_lossless_target,args,native,{"action":"tap","x":item.x,"y":item.y})
+            if prior_native is not None and prior_native.matches(native,lang):
+                emit(json.dumps({"ocr_reuse":"target_native","step":applied+1}))
+                measure("target_ocr_and_duplicate_guard",check_lossless_target,args,native,
+                        {"action":"tap","x":item.x,"y":item.y},previous_native_ocr=prior_native)
+            else:
+                measure("target_ocr_and_duplicate_guard",check_lossless_target,args,native,
+                        {"action":"tap","x":item.x,"y":item.y})
         except subprocess.TimeoutExpired as error:
             retry_observation(error,"before-input-native")
             continue
@@ -614,7 +639,10 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 rejected["visual_mismatch"]+=1
                 continue
             try:
-                native_items=measure("verification_native_ocr",candidates,now,lang)
+                if reuse:
+                    native_items,native_observation=measure("verification_native_ocr",recognize_native,now,lang)
+                else:
+                    native_items=measure("verification_native_ocr",candidates,now,lang)
             except subprocess.TimeoutExpired as error:
                 if not is_ocr_timeout(error): raise
                 rejected["ocr_timeout"]+=1
@@ -628,6 +656,11 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                                    "native_labels":[c.text for c in native_items][:16]}
                 continue
             verified=True
+            # Terminal confirmation always OCRs fresh frames in both sources.
+            # Never use a candidate cache from an unverified or terminal transition.
+            if reuse and not any(c.text==wanted for c in (*changed,*native_items)):
+                previous_video=(after,tuple(changed))
+                previous_native=native_observation
             if hasattr(planner,"mark_verified"):
                 planner.mark_verified(items,item)
             history.append({"tap":item.text,"new_labels":[c.text for c in changed][:16]})

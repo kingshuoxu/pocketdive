@@ -114,3 +114,37 @@ foreground/geometry/screenshot/tap RPCs and screenshot decoding before its
 final JSON result. The same frozen inputs and strict receipt checks remain
 unchanged. Compare the new simulator timings against the measured baseline;
 do not claim a wall-clock improvement from call counts alone.
+
+## Sixth run: both iOS tasks pass; exact same-source OCR reuse experiment
+
+[Run 51270709200](https://github.com/kingshuoxu/pocketdive/actions/runs/51270709200)
+completed all six tasks with 119 independently verified correct taps and
+zero wrong taps. The 14-step iOS run took 227.58 s (16.26 s/step; previous
+253.22 s on an older revision). The 26-step run took 452.11 s (17.39 s/step,
+10.97% less elapsed time than 507.8 s). Both WDA launches returned within
+47 s and settings readback completed within 0.15 s. The first-attempt
+settings timeout did not recur on these two allocated runners; this is not
+a universal startup reliability guarantee.
+
+Profiling the 26-step success identified 394.83 s in decision OCR, native
+target OCR plus duplicate guard, video/native verification OCR and terminal
+OCR, about 87% of elapsed time. PNG decoding was only 10.48 s and MJPEG
+decoding 6.74 s. The next experiment therefore changes neither resolution
+nor OCR model or confidence threshold. It stores only the immediately
+prior *verified*, independently recognized video and native observations.
+On the subsequent fresh video/native captures, the corresponding OCR
+result can be reused only on exactly identical RGB pixels and dimensions
+(and the same recognition language). Video results are never substituted
+for native OCR results or vice versa. The native uniqueness, location,
+sparse fallback and visual duplicate guards still execute. Changed pixels
+or retries require fresh OCR; an observation is consumed once, and post-tap
+verification and final terminal confirmation each still independently OCR
+both sources. Android and iOS native-source mode are unchanged. Logs emit
+`ocr_reuse` per hit to measure actual savings. No data outside the current
+task is retained.
+
+The loopback tests use actual OCR across fresh frames: independent cache
+hits, one-pixel video and native changes, duplicate-label refusal, and
+independent terminal verification. Final acceptance remains the unchanged
+frozen simulator contracts. Do not infer the real-world benefit from
+the loopback test alone.

@@ -43,6 +43,19 @@ class Frame:
         return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 2)) + chunk(b"IEND", b"")
 
 
+@dataclass(frozen=True)
+class NativeOCRObservation:
+    """Default-mode OCR from one independently captured native image."""
+    frame: Frame
+    language: str
+    words: list
+
+    def matches(self, frame, language):
+        # Exact RGB bytes, dimensions, and recognition language; no perceptual
+        # threshold, crop, stale frame, or cross-source OCR substitution.
+        return self.language == language and self.frame == frame
+
+
 def frame_from(stream):
     # Read FFmpeg's PPM image2pipe output, not arbitrary third-party PNM variants.
     magic = stream.readline(32)
@@ -703,8 +716,11 @@ def lossless_ocr_baseline(args, device, video, action):
     return still
 
 
-def check_lossless_target(args, still, action):
-    words = ocr(still, args.lang)
+def check_lossless_target(args, still, action, *, previous_native_ocr=None):
+    if isinstance(previous_native_ocr,NativeOCRObservation) and previous_native_ocr.matches(still,args.lang):
+        words=previous_native_ocr.words
+    else:
+        words=ocr(still,args.lang)
     matches = locate_text_on_frame(still, args, words)
     if len(matches) > 1:
         raise AmbiguousVisualTarget()
