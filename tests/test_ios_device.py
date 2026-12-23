@@ -1,13 +1,14 @@
-from base64 import b64encode
+from base64 import b64encode, b64decode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import subprocess
 import sys
 import threading
+import time
 import unittest
 
-from pocket_dive import IOSTestDevice
+from pocket_dive import IOSTestDevice, decode_png
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from review_pty import run_review
 
@@ -36,7 +37,10 @@ class Server(BaseHTTPRequestHandler):
         if route == "/execute/sync" and data == {"script":"mobile: activeAppInfo","args":[]}:
             value={"bundleId":state["active"]}
         elif route == "/screenshot":
-            value=state["done_png"] if state["done"] else state["start_png"]
+            state["captures"]+=1
+            value=state["done_png"] if state["done"] or state["captures"] in state["changed_captures"] else state["start_png"]
+            if state["captures"] in state["switch_foreground_after_capture"]:
+                state["active"]="org.other.app"
         elif route == "/window/rect":
             value=state["rect"]
         elif route == "/actions":
@@ -58,7 +62,8 @@ class IOSEndToEnd(unittest.TestCase):
     def setUp(self):
         self.state={"active":"org.demo.fixture","rect":{"x":0,"y":0,"width":160,"height":240},
                     "start_png":make_png("ENABLE"),"done_png":make_png("DONE"),
-                    "gestures":[],"done":False}
+                    "gestures":[],"done":False,"captures":0,"changed_captures":set(),
+                    "switch_foreground_after_capture":set()}
         self.server = ThreadingHTTPServer(("127.0.0.1",0),Server)
         self.server.state=self.state
         thread=threading.Thread(target=self.server.serve_forever,daemon=True)
@@ -112,3 +117,82 @@ class IOSEndToEnd(unittest.TestCase):
                     "http://127.0.0.1:4723/wd/hub/something","http://127.0.0.1:4723/?x=y"):
             with self.subTest(url=url),self.assertRaises(ValueError):
                 IOSTestDevice(url,"test-ios","org.demo.fixture")
+
+
+    def goal_loop(self,device):
+        from autonomous import run_goal
+        state=self.state
+        start,done=(decode_png(b64decode(state[k])) for k in ("start_png","done_png"))
+        class Source:
+            seq=0
+            def next(self,since,seconds):
+                self.seq+=1
+                return self.seq,time.monotonic(),done if state["done"] else start
+        class Planner:
+            def decision(self,goal,items,history,frame):
+                return "tap",next(item for item in items if item.text=="enable")
+        return run_goal(device,Source(),Planner(),"finish on DONE","eng",2,30,
+                        authorize=True,emit=lambda x:None)
+
+    def test_autonomous_uses_one_final_fresh_capture_not_two(self):
+        device=IOSTestDevice(self.url,"test-ios","org.demo.fixture")
+        result=self.goal_loop(device)
+        self.assertTrue(result["completed"])
+        self.assertEqual(result["steps"],1)
+        self.assertEqual(len(self.state["gestures"]),1)
+        # anchor, final exact guard, post-tap independent image, terminal.
+        self.assertEqual(self.state["captures"],4)
+        profile=device.timing_report()
+        self.assertEqual(profile["screenshot_rpc"]["count"],4)
+        self.assertEqual(profile["screenshot_decode"]["count"],4)
+        self.assertEqual(profile["tap_rpc"]["count"],1)
+        self.assertEqual(profile["foreground_rpc"]["count"],10)
+        self.assertEqual(profile["geometry_rpc"]["count"],1)
+        self.assertEqual(sum(row["count"] for name,row in profile.items() if name.endswith("_rpc")),16)
+        self.assertEqual(profile["verification_native_ocr"]["count"],1)
+
+    def test_final_guard_reobserves_before_input_but_does_not_replay(self):
+        self.state["changed_captures"]={2}
+        device=IOSTestDevice(self.url,"test-ios","org.demo.fixture")
+        result=self.goal_loop(device)
+        self.assertTrue(result["completed"])
+        self.assertEqual(len(self.state["gestures"]),1)
+        self.assertEqual(self.state["captures"],6)
+
+    def test_foreground_switch_during_final_capture_stops(self):
+        self.state["switch_foreground_after_capture"]={2}
+        device=IOSTestDevice(self.url,"test-ios","org.demo.fixture")
+        with self.assertRaisesRegex(RuntimeError,"foreground"):
+            self.goal_loop(device)
+        self.assertEqual(self.state["gestures"],[])
+
+    def test_deadline_checked_after_final_capture(self):
+        device=IOSTestDevice(self.url,"test-ios","org.demo.fixture")
+        frame=decode_png(b64decode(self.state["start_png"]))
+        with self.assertRaisesRegex(RuntimeError,"deadline"):
+            device.act(frame,{"action":"tap","x":500,"y":500},deadline=time.monotonic()-1)
+        self.assertEqual(self.state["captures"],1)
+        self.assertEqual(self.state["gestures"],[])
+
+    def test_repeated_changed_final_capture_never_taps(self):
+        self.state["changed_captures"]={2,4,6}
+        device=IOSTestDevice(self.url,"test-ios","org.demo.fixture")
+        with self.assertRaisesRegex(RuntimeError,"changed repeatedly"):
+            self.goal_loop(device)
+        self.assertEqual(self.state["gestures"],[])
+        self.assertEqual(self.state["captures"],6)
+
+    def test_ios_lost_tap_response_is_not_retried(self):
+        from pocket_dive import GestureDeliveryUnknown
+        from unittest.mock import patch
+        device=IOSTestDevice(self.url,"test-ios","org.demo.fixture")
+        real_request=device.request
+        def request(route,*args,**kwargs):
+            result=real_request(route,*args,**kwargs)
+            if route=="/actions":
+                raise TimeoutError("simulated lost input response")
+            return result
+        with patch.object(device,"request",side_effect=request):
+            with self.assertRaises(GestureDeliveryUnknown):
+                self.goal_loop(device)
+        self.assertEqual(len(self.state["gestures"]),1)

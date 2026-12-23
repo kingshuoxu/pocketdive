@@ -21,7 +21,7 @@ from urllib import request
 from locator import label_key, ocr_labels
 from mjpeg import jpeg_parts
 from pocket_dive import (Android, IOSTestDevice, Latest, NoRedirect,
-    AmbiguousVisualTarget, GestureDeliveryUnknown, codec_agrees, decoder, endpoint,
+    AmbiguousVisualTarget, GestureDeliveryUnknown, InputFrameChanged, codec_agrees, decoder, endpoint,
     frame_from, norm, ocr, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
 
 ANDROID_FIXTURE = "com.example.pocketdive"
@@ -282,7 +282,8 @@ class ContractPlanner:
 
 class MjpegLatest:
     verification_seconds = 40
-    def __init__(self, port):
+    def __init__(self, port, measure=None):
+        self.measure = measure or (lambda phase,fn,*args:fn(*args))
         self.conn = HTTPConnection("127.0.0.1",port,timeout=8)
         self.cv = threading.Condition()
         self.seq = 0
@@ -312,16 +313,23 @@ class MjpegLatest:
         finally:
             self.conn.close()
 
-    def next(self, since, seconds):
+    def _wait(self,since,seconds):
         with self.cv:
             self.cv.wait_for(lambda:self.seq>since or self.error,timeout=seconds)
             if self.error or self.seq<=since:
                 raise SafeStop("no fresh MJPEG frame") from self.error
-            seq, at, jpeg = self.seq, self.at, self.jpeg
+            return self.seq,self.at,self.jpeg
+
+    @staticmethod
+    def _decode(jpeg):
         ppm = subprocess.run(["ffmpeg","-loglevel","error","-f","mjpeg","-i","pipe:0",
                               "-frames:v","1","-f","image2pipe","-vcodec","ppm","pipe:1"],
                              input=jpeg,capture_output=True,timeout=8,check=True).stdout
-        return seq, at, frame_from(io.BytesIO(ppm))
+        return frame_from(io.BytesIO(ppm))
+
+    def next(self,since,seconds):
+        seq,at,jpeg=self.measure("mjpeg_wait",self._wait,since,seconds)
+        return seq,at,self.measure("mjpeg_decode",self._decode,jpeg)
 
     def close(self):
         self.stop.set()
@@ -469,6 +477,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     applied=0
     seen=set()
     read_timeouts=0
+    ios=isinstance(device,IOSTestDevice)
+    def measure(phase,fn,*args):
+        return device.timed(phase,fn,*args) if ios else fn(*args)
 
     def retry_observation(error,stage):
         nonlocal read_timeouts
@@ -483,9 +494,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if hasattr(source,"between_steps"):
             source.between_steps()
         device.assert_foreground()
-        _, frame = fresh(source)
+        _, frame = measure("decision_frame_acquire",fresh,source)
         try:
-            items = candidates(frame,lang)
+            items = measure("decision_ocr",candidates,frame,lang)
         except subprocess.TimeoutExpired as error:
             retry_observation(error,"before-decision")
             continue
@@ -498,7 +509,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if not codec_agrees(frame,native):
                 raise SafeStop("completion screen changed")
             try:
-                native_items=candidates(native,lang)
+                native_items=measure("terminal_ocr",candidates,native,lang)
             except subprocess.TimeoutExpired as error:
                 retry_observation(error,"terminal-native")
                 continue
@@ -526,30 +537,47 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if stale>=3: raise SafeStop("screen continually changes; no gesture")
             continue
         try:
-            check_lossless_target(args,native,{"action":"tap","x":item.x,"y":item.y})
+            measure("target_ocr_and_duplicate_guard",check_lossless_target,args,native,{"action":"tap","x":item.x,"y":item.y})
         except subprocess.TimeoutExpired as error:
             retry_observation(error,"before-input-native")
             continue
         except (AmbiguousVisualTarget,RuntimeError) as error:
             raise SafeStop("target not independently anchored") from error
-        if device.screenshot()!=native:
-            stale+=1
-            if stale>=3: raise SafeStop("screen changed repeatedly before input")
-            continue
-        device.assert_foreground()
+        # iOS already performs a fresh, exact, foreground-bracketed capture
+        # inside act(), after geometry lookup and directly before dispatch.
+        # Do not perform the same expensive capture twice. Android retains
+        # its existing checks because its adapter does not re-capture.
+        if not ios:
+            if device.screenshot()!=native:
+                stale+=1
+                if stale>=3: raise SafeStop("screen changed repeatedly before input")
+                continue
+            device.assert_foreground()
         if time.monotonic()>=end:
             raise SafeStop("task deadline reached before input")
         before=signature(items)
         edge=(before,item.text,args.target_region)
         if edge in seen:
             raise SafeStop("repeated action on same verified state")
+        seq = source.seq
+        emit(json.dumps({"proposal":item.text,"step":applied+1,"observed":[c.text for c in items]},ensure_ascii=False))
+        action={"action":"tap","x":item.x,"y":item.y}
+        if ios:
+            try:
+                device.act(native,action,deadline=end)
+            except InputFrameChanged:
+                # This exception can only be raised *before* the tap RPC.
+                # Delivery errors are never eligible for this retry.
+                stale+=1
+                emit(json.dumps({"pre_input_frame_changed":stale,"step":applied+1}))
+                if stale>=3: raise SafeStop("screen changed repeatedly before input")
+                continue
+        else:
+            device.act(native,action)
         seen.add(edge)
         applied+=1
         stale=0
         read_timeouts=0
-        seq = source.seq
-        emit(json.dumps({"proposal":item.text,"step":applied,"observed":[c.text for c in items]},ensure_ascii=False))
-        device.act(native,{"action":"tap","x":item.x,"y":item.y})
         # Never retry a dispatched input. Require a distinct state observed on
         # the live stream AND corroborated by a lossless screenshot. The next
         # decision receives this observation, not a precomputed route.
@@ -561,12 +589,12 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         rejected={"stale_frame":0,"empty_ocr":0,"old_state":0,"visual_mismatch":0,"ocr_mismatch":0,"ocr_timeout":0}
         last_ocr_mismatch=None
         while time.monotonic()<limit:
-            seq, timestamp, after = source.next(seq,max(.1,limit-time.monotonic()))
+            seq, timestamp, after = measure("verification_frame_acquire",source.next,seq,max(.1,limit-time.monotonic()))
             if time.monotonic()-timestamp>3:
                 rejected["stale_frame"]+=1
                 continue
             try:
-                changed=candidates(after,lang)
+                changed=measure("verification_video_ocr",candidates,after,lang)
             except subprocess.TimeoutExpired as error:
                 if not is_ocr_timeout(error): raise
                 rejected["ocr_timeout"]+=1
@@ -579,13 +607,14 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if (signature(changed)==before or any(c.text==item.text for c in changed)):
                 rejected["old_state"]+=1
                 continue
-            device.assert_foreground()
+            if not ios:
+                device.assert_foreground()
             now=device.screenshot()
             if not codec_agrees(after,now):
                 rejected["visual_mismatch"]+=1
                 continue
             try:
-                native_items=candidates(now,lang)
+                native_items=measure("verification_native_ocr",candidates,now,lang)
             except subprocess.TimeoutExpired as error:
                 if not is_ocr_timeout(error): raise
                 rejected["ocr_timeout"]+=1
@@ -675,11 +704,13 @@ def main():
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()
-    source=NativeSource(device) if args.capture=="native" else (AndroidVideo(device) if args.serial else MjpegLatest(args.mjpeg_port))
+    source=NativeSource(device) if args.capture=="native" else (AndroidVideo(device) if args.serial else MjpegLatest(args.mjpeg_port,measure=device.timed))
     start=time.monotonic()
     try:
         result=run_goal(device,source,planner,args.goal,args.lang,args.max_steps,args.seconds,args.done_label,
                         emit=lambda text: print(text,flush=True),authorize=args.authorize_sandbox)
+        if isinstance(device,IOSTestDevice):
+            print(json.dumps({"ios_profile":device.timing_report()}),flush=True)
         print(json.dumps({**result,"seconds":round(time.monotonic()-start,2),
                           "model_calls":planner.calls,"vision_calls":planner.vision_calls,"usage":planner.usage,
                           "plan_source":"precompiled" if args.goal_contract else "model","capture":args.capture,"segment_restarts":getattr(source,"restarts",0)},ensure_ascii=False),flush=True)
@@ -687,6 +718,8 @@ def main():
             return 1
         return 0
     except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as error:
+        if isinstance(device,IOSTestDevice):
+            print(json.dumps({"ios_profile":device.timing_report()}),flush=True)
         print(json.dumps({"completed":False,"reason":str(error),"model_calls":planner.calls,
                           "vision_calls":planner.vision_calls,"usage":planner.usage},ensure_ascii=False),flush=True)
         return 1

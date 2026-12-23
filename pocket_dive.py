@@ -246,6 +246,10 @@ class GestureDeliveryUnknown(RuntimeError):
     """A timed-out input request may already have reached the app."""
 
 
+class InputFrameChanged(RuntimeError):
+    """The final lossless guard rejected input before any dispatch."""
+
+
 class AmbiguousVisualTarget(RuntimeError):
     """Independent lossless evidence suggests more than one eligible location."""
 
@@ -279,8 +283,30 @@ class IOSTestDevice:
         self.bundle = bundle
         self.input_timeout = input_timeout
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+        self.timings = {}
+
+    def timed(self, phase, fn, *args, **kwargs):
+        start=time.monotonic()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            elapsed=time.monotonic()-start
+            row=self.timings.setdefault(phase, {"count":0,"seconds":0.0,"max_seconds":0.0})
+            row["count"]+=1
+            row["seconds"]+=elapsed
+            row["max_seconds"]=max(row["max_seconds"],elapsed)
+
+    def timing_report(self):
+        return {key:{"count":row["count"],"seconds":round(row["seconds"],3),
+                     "max_seconds":round(row["max_seconds"],3)}
+                for key,row in self.timings.items()}
 
     def request(self, route, body=None, *, timeout=8, cap=1_000_000):
+        phase={"/execute/sync":"foreground_rpc","/screenshot":"screenshot_rpc",
+               "/window/rect":"geometry_rpc","/actions":"tap_rpc"}.get(route,"other_rpc")
+        return self.timed(phase,self._request,route,body,timeout=timeout,cap=cap)
+
+    def _request(self, route, body=None, *, timeout=8, cap=1_000_000):
         data = json.dumps(body).encode() if body is not None else None
         http = urllib.request.Request(self.base+route,data,{"Content-Type":"application/json"})
         with self.opener.open(http,timeout=timeout) as response:
@@ -305,11 +331,11 @@ class IOSTestDevice:
         value=self.request("/screenshot",timeout=12,cap=32_100_000)
         if not isinstance(value,str):
             raise ValueError("invalid Appium screenshot response")
-        frame=decode_png(base64.b64decode(value,validate=True))
+        frame=self.timed("screenshot_decode",lambda:decode_png(base64.b64decode(value,validate=True)))
         self.assert_foreground()
         return frame
 
-    def act(self, frame, action):
+    def act(self, frame, action, *, deadline=None):
         validate_action(action)
         if action["action"] != "tap":
             raise ValueError("iOS prototype accepts only a reviewed single tap")
@@ -321,9 +347,12 @@ class IOSTestDevice:
             not 0 < w < h or frame.width >= frame.height or
             abs(frame.width*h-frame.height*w)*100 > 2*frame.height*w):
             raise RuntimeError("iOS screenshot and full-screen portrait geometry disagree; nothing applied")
-        self.assert_foreground()
+        # screenshot() checks foreground both before and after capture.
+        # The exact RGB recheck is the final freshness guard, not a cached frame.
         if self.screenshot() != frame:
-            raise RuntimeError("iOS screen changed immediately before input; nothing applied")
+            raise InputFrameChanged("iOS screen changed immediately before input; nothing applied")
+        if deadline is not None and time.monotonic()>=deadline:
+            raise RuntimeError("task deadline reached before input")
         units=lambda k,n: round(action[k]*(n-1)/999)
         try:
             self.request("/actions",{"actions":[{"type":"pointer","id":"finger",

@@ -36,3 +36,19 @@ class MjpegWireTest(unittest.TestCase):
         result = jpeg_parts(Response(part(jpeg)[:-4], "--BoundaryString"))
         with self.assertRaisesRegex(RuntimeError, "truncated"):
             next(result)
+
+    def test_wait_and_decode_are_separately_timed(self):
+        from autonomous import MjpegLatest
+        from unittest.mock import Mock
+        source=MjpegLatest.__new__(MjpegLatest)
+        source._wait=Mock(return_value=(9,123.5,b"jpeg"))
+        source._decode=Mock(return_value="decoded")
+        phases=[]
+        def measure(phase,fn,*args):
+            phases.append(phase)
+            return fn(*args)
+        source.measure=measure
+        self.assertEqual(source.next(8,4),(9,123.5,"decoded"))
+        self.assertEqual(phases,["mjpeg_wait","mjpeg_decode"])
+        source._wait.assert_called_once_with(8,4)
+        source._decode.assert_called_once_with(b"jpeg")

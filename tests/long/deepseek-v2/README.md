@@ -79,3 +79,38 @@ timeouts by capturing a fresh observation. This applies before input,
 after input, and during terminal confirmation; it never resends an already
 dispatched action or accepts missing evidence. Other subprocess timeouts
 remain errors. The same dual-source checks and frozen criteria are retained.
+
+## Fifth run: strict 26-step iOS pass; profile and consolidate guards
+
+[Job 158258981300](https://github.com/kingshuoxu/pocketdive/actions/runs/51235506819/job/158258981300)
+passed all 26 iOS steps (zero wrong touches and independent terminal
+confirmation) in 507.8 s. The existing per-transition timers total 228.70 s
+(mean 8.80 s, median 7.565 s; range 5.78–17.11 s) with no rejected observations.
+The remaining 279.10 s includes input, pre-input checks, final confirmation
+and overhead. Android passed all four cases. In the parallel 14-step iOS job,
+WDA returned a session after 355.93 s, but the subsequent composite settings
+request exceeded the normal 12-second HTTP timeout before fixture launch.
+Two selective follow-ups were canceled without acquiring a hosted macOS
+runner; the previous revision's separate 14-step success remains valid.
+
+The next revision allows 90 s for the composite WDA settings update and
+requires readback of all three exact settings before fixture launch (60 s
+bounded read; no replay of a timed-out write). The
+[Appium Settings API](https://appium.io/docs/en/latest/guides/settings/)
+supports this readback. No fixture input starts on unknown settings.
+
+For iOS, the autonomously selected native target is still anchored by OCR
+and the duplicate guard, and the adapter still captures a new lossless
+foreground-bracketed image after reading viewport geometry. An exact
+RGB mismatch there causes a bounded re-observation before any tap is sent.
+The redundant earlier full capture and adjacent foreground lookups are
+consolidated into that final guard. Verification still requires two
+independent images, and no dispatched input is ever replayed.
+The ordinary no-retry path drops from four to three native captures and
+from 18 to 12 Appium RPCs per step (source-path count, not measured speedup);
+Android retains its capture/foreground checks. The CLI emits aggregate
+`ios_profile` timing counters for frame acquisition (including nested MJPEG wait/decode), OCR/duplicate detection,
+foreground/geometry/screenshot/tap RPCs and screenshot decoding before its
+final JSON result. The same frozen inputs and strict receipt checks remain
+unchanged. Compare the new simulator timings against the measured baseline;
+do not claim a wall-clock improvement from call counts alone.

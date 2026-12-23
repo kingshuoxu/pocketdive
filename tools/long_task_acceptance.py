@@ -120,6 +120,30 @@ def connect_ios_wda(simulator,derived):
     return sid
 
 
+IOS_STREAM_SETTINGS={"screenshotQuality":0,"mjpegServerFramerate":8,"mjpegServerScreenshotQuality":85}
+
+
+def configure_ios_wda(sid):
+    """A session response isn't proof the screenshot/stream settings are ready."""
+    started=time.monotonic()
+    route="/session/"+sid+"/appium/settings"
+    print(json.dumps({"ios_startup":"wda_settings_started"}),flush=True)
+    try:
+        # Appium forwards each setting to WDA separately; the combined
+        # command can exceed the normal 12 s request cap on loaded runners.
+        request(route,{"settings":IOS_STREAM_SETTINGS},timeout=90)
+    except TimeoutError:
+        # The settings command may have succeeded despite the lost response.
+        # Confirm by reading back; do not race an outstanding write or launch.
+        print(json.dumps({"ios_startup":"wda_settings_response_timeout"}),flush=True)
+    observed=request(route,timeout=60)
+    if not isinstance(observed,dict) or any(type(observed.get(k)) is not int or observed[k]!=v
+                                          for k,v in IOS_STREAM_SETTINGS.items()):
+        raise RuntimeError("WDA screenshot/stream settings not confirmed; no fixture input")
+    print(json.dumps({"ios_startup":"wda_settings_ready",
+                      "seconds":round(time.monotonic()-started,2)}),flush=True)
+
+
 def launch_ios(sid,case,nonce,restart=False):
     # Launch through the already-started XCUITest session rather than a
     # separate simctl process (which can block before WDA is connected).
@@ -186,8 +210,7 @@ def main():
             wda_dir=tempfile.TemporaryDirectory(prefix="pocketdive-wda-")
             prebuild_wda(args.simulator,wda_project(home),Path(wda_dir.name))
             sid=connect_ios_wda(args.simulator,Path(wda_dir.name))
-            request("/session/"+sid+"/appium/settings",{"settings":{"screenshotQuality":0,
-                     "mjpegServerFramerate":8,"mjpegServerScreenshotQuality":85}})
+            configure_ios_wda(sid)
         for i,case in enumerate(cases):
             print("Starting frozen "+case["id"],flush=True)
             try:

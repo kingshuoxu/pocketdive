@@ -388,6 +388,26 @@ class AgentTest(unittest.TestCase):
             self.assertFalse(caps["appium:autoLaunch"])
             self.assertGreater(req.call_args.kwargs["timeout"],caps["appium:wdaLaunchTimeout"]/1000)
 
+    def test_wda_settings_uses_bounded_timeout_and_readback(self):
+        from tools.long_task_acceptance import configure_ios_wda, IOS_STREAM_SETTINGS
+        from unittest.mock import call
+        route="/session/sid/appium/settings"
+        for initial in (None, TimeoutError("slow response")):
+            with self.subTest(initial=initial):
+                with patch("tools.long_task_acceptance.request",side_effect=[initial,dict(IOS_STREAM_SETTINGS)]) as req:
+                    configure_ios_wda("sid")
+                self.assertEqual(req.call_args_list,[
+                    call(route,{"settings":IOS_STREAM_SETTINGS},timeout=90),
+                    call(route,timeout=60)])
+        with patch("tools.long_task_acceptance.request",side_effect=[TimeoutError(),{"screenshotQuality":0}]) as req:
+            with self.assertRaisesRegex(RuntimeError,"not confirmed"):
+                configure_ios_wda("sid")
+            self.assertEqual(req.call_count,2)
+        with patch("tools.long_task_acceptance.request",side_effect=RuntimeError("invalid session")) as req:
+            with self.assertRaisesRegex(RuntimeError,"invalid session"):
+                configure_ios_wda("sid")
+            self.assertEqual(req.call_count,1)
+
     def test_transient_ocr_timeout_reobserves_after_input_never_replays(self):
         import subprocess
         for phase,at in (("after-input-stream",1),("after-input-native",2),("terminal-native",4)):
