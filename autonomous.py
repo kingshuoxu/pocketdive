@@ -645,33 +645,38 @@ def scroll_anchor(planner,items):
     return anchor
 
 
-def scroll_evidence(anchor,prior,video,native):
-    """Require the same visible section and newly revealed common content."""
+def scroll_evidence(anchor,prior,prior_native,video,native):
+    """Verify shared row motion and new content, not arbitrary screen changes."""
     def unique(items):
         matches=[c for c in items if c.text==anchor.text]
         return len(matches)==1 and abs(matches[0].y-anchor.y)<=20 and abs(matches[0].x-anchor.x)<=20
-    if not unique(video) or not unique(native): return None
-    def body(items): return {c.text for c in items if 260<=c.y<=780}
-    old=body(prior)
-    new=body(video)&body(native)
-    # At least one genuinely new, consistently recognized row; a changed
-    # counter/status bar or a moving preexisting label alone is insufficient.
-    prior_labels={c.text for c in prior}
-    if not new-prior_labels or new==old: return None
-    def same_row(label):
-        a=[c for c in video if c.text==label]
-        b=[c for c in native if c.text==label]
+    if not all(unique(items) for items in (prior,prior_native,video,native)):
+        return None
+    def paired(label,left,right):
+        a=[c for c in left if c.text==label]
+        b=[c for c in right if c.text==label]
         if len(a)==len(b)==1 and abs(a[0].x-b[0].x)<=12 and abs(a[0].y-b[0].y)<=12:
             return a[0],b[0]
         return None
-    revealed=any(same_row(label) is not None for label in new-prior_labels)
-    moved=False
-    for label in new&old:
-        previous=[c for c in prior if c.text==label]
-        current=same_row(label)
-        if len(previous)==1 and current and all(previous[0].y-c.y>=20 and abs(c.x-previous[0].x)<=20 for c in current):
-            moved=True; break
-    return "scroll-new-content" if revealed and moved else None
+    def body(items): return {c.text for c in items if 260<=c.y<=780}
+    old=body(prior)&body(prior_native)
+    new=body(video)&body(native)
+    # Novel content must be visible in the original central safe band
+    # and absent from BOTH pre-input observations.
+    prior_labels={c.text for c in (*prior,*prior_native)}
+    revealed=any(paired(label,video,native) is not None for label in new-prior_labels)
+    if not revealed: return None
+    # A retained row may travel above the central band as it scrolls off
+    # the top. Require it still be below the independently identified
+    # heading, and require coherent upward motion in BOTH sources.
+    for label in old:
+        previous=paired(label,prior,prior_native)
+        current=paired(label,video,native)
+        if previous and current and all(
+                anchor.y+60<=c.y<=780 and p.y-c.y>=20 and abs(c.x-p.x)<=20
+                for p,c in zip(previous,current)):
+            return "scroll-new-content"
+    return None
 
 
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
@@ -828,6 +833,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             device.assert_foreground()
         if time.monotonic()>=end:
             raise SafeStop("task deadline reached before input")
+        scroll_before_native=tuple(native_items) if kind=="scroll" else ()
         before=signature(items)
         edge=(before,kind,item.text,args.target_region if args else None)
         if edge in seen:
@@ -902,13 +908,18 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 emit(json.dumps({"ocr_timeout":"after-input-native","attempt":rejected["ocr_timeout"],"step":applied}))
                 if rejected["ocr_timeout"]>2: break
                 continue
-            evidence=(scroll_evidence(item,items,changed,native_items) if kind=="scroll" else
+            evidence=(scroll_evidence(item,items,scroll_before_native,changed,native_items) if kind=="scroll" else
                       transition_evidence(planner,items,item,changed,native_items,wanted,
                                          allow_terminal_readback=require_final_values))
             if evidence is None:
                 rejected["ocr_mismatch"]+=1
                 last_ocr_mismatch={"video_labels":[c.text for c in changed][:16],
                                    "native_labels":[c.text for c in native_items][:16]}
+                if kind=="scroll":
+                    # Only the opt-in disposable fixture reaches here.
+                    last_ocr_mismatch["scroll_geometry"]={name:[(c.text,c.x,c.y) for c in obs][:16]
+                        for name,obs in (("before_video",items),("before_native",scroll_before_native),
+                                         ("after_video",changed),("after_native",native_items))}
                 continue
             verified=True
             if evidence=="terminal-readback-anchor":

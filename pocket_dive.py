@@ -370,8 +370,11 @@ class IOSTestDevice:
         moves=[{"type":"pointerMove","duration":0,"origin":"viewport","x":units("x",w),"y":units("y",h)},
                {"type":"pointerDown","button":0}]
         if action["action"]=="swipe":
-            moves.append({"type":"pointerMove","duration":380,"origin":"viewport",
+            # A controlled drag instead of a fling: UIKit can add momentum
+            # after release and move every retained OCR row offscreen.
+            moves.append({"type":"pointerMove","duration":850,"origin":"viewport",
                           "x":units("end_x",w),"y":units("end_y",h)})
+            moves.append({"type":"pause","duration":160})
         else:
             moves.append({"type":"pause","duration":60})
         moves.append({"type":"pointerUp","button":0})

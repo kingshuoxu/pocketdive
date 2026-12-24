@@ -27,14 +27,35 @@ class ScrollTest(unittest.TestCase):
         prior=screen("accent","slate","navy","amber")
         a=prior[0]
         after=screen("accent","navy","amber","coral")
-        self.assertEqual(scroll_evidence(a,prior,after,after),"scroll-new-content")
-        self.assertIsNone(scroll_evidence(a,prior,screen("accent","slate","navy","coral"),
+        self.assertEqual(scroll_evidence(a,prior,prior,after,after),"scroll-new-content")
+        self.assertIsNone(scroll_evidence(a,prior,prior,screen("accent","slate","navy","coral"),
                                              screen("accent","slate","navy","coral")))
         for bad in (prior,screen("other","navy","amber","coral"),
                     screen("accent","navy","coral","amber"),
                     screen("accent","navy","amber","copper"),
                     screen("accent","accent","amber","coral")):
-            self.assertIsNone(scroll_evidence(a,prior,after,bad))
+            self.assertIsNone(scroll_evidence(a,prior,prior,after,bad))
+
+    def test_retained_row_crossing_upper_band_still_verifies(self):
+        def row(t,y,x=500): return Candidate(1,t,x,y)
+        prior=[row("section",120),row("old",320),row("retained",690)]
+        after=[row("section",120),row("retained",225),row("new",540)]
+        self.assertEqual(scroll_evidence(prior[0],prior,prior,after,after),"scroll-new-content")
+        # Never infer movement if either source has no shared retained row.
+        for native_before,native_after in [
+            ([prior[0],prior[1]],after),
+            (prior,[after[0],row("retained",167),after[2]]),
+            (prior,[after[0],row("retained",225,535),after[2]]),
+            (prior,[after[0],row("retained",225),row("retained",225),after[2]]),
+            (prior,[after[0],row("different",225),after[2]]),
+        ]:
+            self.assertIsNone(scroll_evidence(prior[0],prior,native_before,after,native_after))
+
+    def test_novel_label_already_seen_in_native_does_not_verify(self):
+        prior=screen("section","old","retained")
+        before_native=prior+[Candidate(4,"new",500,820)]
+        after=screen("section","retained","new")
+        self.assertIsNone(scroll_evidence(prior[0],prior,before_native,after,after))
 
     def run_phone(self,phone,allow=True,budget=10):
         p=self.planner()
@@ -114,8 +135,9 @@ class ScrollTest(unittest.TestCase):
             calls=[c for c in rpc.call_args_list if c.args[0]=="/actions"]
             self.assertEqual(len(calls),1)
             events=calls[0].args[1]["actions"][0]["actions"]
-            self.assertEqual([e["type"] for e in events],["pointerMove","pointerDown","pointerMove","pointerUp"])
-            self.assertEqual(events[2]["duration"],380)
+            self.assertEqual([e["type"] for e in events],["pointerMove","pointerDown","pointerMove","pause","pointerUp"])
+            self.assertEqual(events[2]["duration"],850)
+            self.assertEqual(events[3]["duration"],160)
         with patch.object(device,"request",side_effect=response) as rpc,patch.object(device,"screenshot",return_value=SimpleNamespace(width=300,height=600,changed=True)):
             with self.assertRaises(InputFrameChanged): device.act(frame,action,allow_swipe=True)
             self.assertFalse(any(c.args[0]=="/actions" for c in rpc.call_args_list))
