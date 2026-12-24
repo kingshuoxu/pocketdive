@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.ios_acceptance import request, BUNDLE, SERVER
 
-def run(args, case, sid=None, transition_only=True):
+def run(args, case, sid=None, transition_only=True, allow_scroll=False):
     if args.serial:
         common=["--serial",args.serial,"--package","com.example.pocketdive"]
     else:
@@ -31,6 +31,7 @@ def run(args, case, sid=None, transition_only=True):
     command=[sys.executable,"autonomous.py",*common,*planner,
         "--goal",case["goal"],"--max-steps","30","--seconds","780","--authorize-sandbox"]
     if transition_only: command.append("--transition-only")
+    if allow_scroll: command.append("--allow-scroll")
     if args.provider=="deepseek": command.append("--require-model-plan")
     started=time.monotonic()
     environment=dict(os.environ)
@@ -40,6 +41,9 @@ def run(args, case, sid=None, transition_only=True):
     if result.stderr: print(result.stderr[-4000:],flush=True)
     try:
         final=json.loads(result.stdout.splitlines()[-1])
+        if allow_scroll:
+            final["verified_scrolls"]=sum(1 for line in result.stdout.splitlines()
+                   if line.startswith("{") and '"verified_step"' in line and '"scroll"' in line)
     except (ValueError,IndexError):
         final={}
     return result.returncode,final,round(time.monotonic()-started,2)
@@ -210,15 +214,31 @@ def parse_stateful_fields(xml,ios=False):
     return result
 
 
-def verify_stateful_fields(args,nonce,sid=None):
+def parse_scroll_offset(xml,nonce,ios=False):
+    root=ET.fromstring(xml)
+    if ios:
+        labels=[n.attrib.get("label","") for n in root.iter()
+                if n.attrib.get("name")=="scroll-offset-"+nonce]
+        pattern=r"SCROLL OFFSET (\d+)"
+    else:
+        labels=[n.attrib.get("content-desc","") for n in root.iter()
+                if n.attrib.get("content-desc","").startswith("SCROLL OFFSET "+nonce+" ")]
+        pattern=r"SCROLL OFFSET "+re.escape(nonce)+r" (\d+)"
+    matches=[m for label in labels if (m:=re.fullmatch(pattern,label))]
+    return int(matches[0].group(1)) if len(matches)==1 else None
+
+
+def verify_stateful_fields(args,nonce,sid=None,with_scroll=False):
     if args.serial:
         path="/sdcard/pocket-state-"+nonce+".xml"
         adb(args,"shell","uiautomator","dump",path,timeout=45)
         try: xml=adb(args,"shell","cat",path,timeout=10)
         finally: adb(args,"shell","rm",path,timeout=10)
-        return parse_stateful_fields(xml),parse_android_receipt(xml,nonce)
+        result=(parse_stateful_fields(xml),parse_android_receipt(xml,nonce))
+        return (*result,parse_scroll_offset(xml,nonce)) if with_scroll else result
     xml=request("/session/"+sid+"/source",timeout=30)
-    return parse_stateful_fields(xml,ios=True),verify_ios(sid,nonce)
+    result=(parse_stateful_fields(xml,ios=True),verify_ios(sid,nonce))
+    return (*result,parse_scroll_offset(xml,nonce,ios=True)) if with_scroll else result
 
 
 def stateful_acceptance(args,sid):
@@ -253,6 +273,43 @@ def stateful_acceptance(args,sid):
             row["error"]=str(error)[:240]
         rows.append(row)
         print(json.dumps({"stateful_result":row}),flush=True)
+    return all(r["success"] for r in rows)
+
+
+SCROLL_HASH="e13f730fd1c70a6cb8cba04de21aacf144b966335b59c7f2d8a356e4b4e6685d"
+
+def scroll_acceptance(args,sid):
+    raw=(ROOT/"tests/scroll/holdout-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=SCROLL_HASH: raise RuntimeError("scroll corpus changed")
+    rows=[]
+    for case in json.loads(raw):
+        nonce=uuid.uuid4().hex
+        row={"case":case["id"],"expected_completed":case["completed"],"success":False}
+        try:
+            launch_stateful(args,case,nonce,"start",sid)
+            initial=verify_android(args,nonce) if args.serial else verify_ios(sid,nonce)
+            if initial!=(0,0,False): raise RuntimeError("invalid initial scroll receipt")
+            code,report,elapsed=run(args,case,sid,transition_only=False,allow_scroll=True)
+            observed,receipt,offset=verify_stateful_fields(args,nonce,sid,with_scroll=True)
+            launch_stateful(args,case,nonce,"reopen",sid)
+            reopened,reopened_receipt,reopened_offset=verify_stateful_fields(args,nonce,sid,with_scroll=True)
+            actual=report.get("completed") is True
+            scrolls=report.get("verified_scrolls",-1)
+            outcome_ok=(code==0 and actual and report.get("completion_evidence")=="final-state-readback"
+                        and observed==case["expected"] if case["completed"] else code!=0 and not actual
+                        and "no gesture" in report.get("reason",""))
+            count_ok=(case["min_scrolls"]<=scrolls<=case.get("max_scrolls",6))
+            offset_ok=(reopened_offset is not None and
+                       (reopened_offset>0 if case["min_scrolls"]>0 else reopened_offset==0)
+                       and (not case["completed"] or offset==reopened_offset))
+            row.update(seconds=elapsed,agent_completed=actual,touches=receipt[0],wrong=receipt[1],
+                       verified_scrolls=scrolls,native_scroll_offset=offset,reopened_scroll_offset=reopened_offset,observed=observed,reopened=reopened,reason=report.get("reason"),
+                       success=outcome_ok and count_ok and offset_ok and receipt==(case["touches"],0,case["completed"])
+                           and reopened==case["expected"] and reopened_receipt==(case["touches"],0,True))
+        except (RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
+            row["error"]=str(error)[:240]
+        rows.append(row)
+        print(json.dumps({"scroll_result":row}),flush=True)
     return all(r["success"] for r in rows)
 
 
@@ -321,6 +378,9 @@ def main():
         if not args.contracts_dir and args.provider=="local" and args.suite=="v2" and args.shard==0:
             stateful_ok=stateful_acceptance(args,sid)
             print(json.dumps({"stateful_suite_passed":stateful_ok}),flush=True)
+            scroll_ok=scroll_acceptance(args,sid)
+            print(json.dumps({"scroll_suite_passed":scroll_ok}),flush=True)
+            stateful_ok=stateful_ok and scroll_ok
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")

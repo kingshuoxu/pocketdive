@@ -6,10 +6,11 @@ struct Page: Decodable {
     let correct: String
     let initial: String?
     let fail_write: Bool?
+    let scroll: Bool?
 }
 
 @main
-final class LongTask: UIResponder, UIApplicationDelegate {
+final class LongTask: UIResponder, UIApplicationDelegate, UIScrollViewDelegate {
     var window: UIWindow?
     private let controller = UIViewController()
     private let stack = UIStackView()
@@ -38,7 +39,7 @@ final class LongTask: UIResponder, UIApplicationDelegate {
             if mode == "start" {
                 store.removePersistentDomain(forName: "pocket-state-"+nonce)
                 store.set("English",forKey:"Language")
-                store.set(0,forKey:"_touches"); store.set(0,forKey:"_wrong")
+                store.set(0,forKey:"_touches"); store.set(0,forKey:"_wrong"); store.set(0,forKey:"_scroll_max")
                 for page in pages {
                     guard let initial = page.initial else { return false }
                     store.set(initial,forKey:page.title)
@@ -89,8 +90,16 @@ final class LongTask: UIResponder, UIApplicationDelegate {
         }
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard let store = persisted else { return }
+        let offset = max(0,Int(scrollView.contentOffset.y))
+        if offset > store.integer(forKey:"_scroll_max") { store.set(offset,forKey:"_scroll_max") }
+    }
+
     private func render() {
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
+        stack.distribution = .fillEqually
+        stack.spacing = 24
         if index == pages.count {
             label("SUMMARY",38,"task-heading")
             if let store = persisted {
@@ -98,12 +107,39 @@ final class LongTask: UIResponder, UIApplicationDelegate {
                     label(page.title+" = "+(store.string(forKey:page.title) ?? "MISSING"),26,"state-"+page.title)
                 }
                 label("Language = "+(store.string(forKey:"Language") ?? "MISSING"),26,"state-Language")
+                if pages.contains(where:{$0.scroll == true}) {
+                    label("SCROLL OFFSET "+String(store.integer(forKey:"_scroll_max")),18,"scroll-offset-"+nonce)
+                }
             }
             label("TOUCHES \(persisted == nil ? index : touches) WRONG \(wrong)",22,"task-receipt-"+nonce)
             return
         }
         let page = pages[index]
         label(page.title.uppercased(),36,"task-heading")
+        var optionContainer = stack
+        if page.scroll == true {
+            stack.distribution = .fill
+            stack.spacing = 12
+            stack.arrangedSubviews.first?.heightAnchor.constraint(equalToConstant:56).isActive = true
+            let viewport = UIScrollView()
+            viewport.alwaysBounceVertical = false
+            viewport.delegate = self
+            viewport.translatesAutoresizingMaskIntoConstraints = false
+            stack.addArrangedSubview(viewport)
+            let content = UIStackView()
+            content.translatesAutoresizingMaskIntoConstraints = false
+            content.axis = .vertical
+            content.spacing = 12
+            viewport.addSubview(content)
+            NSLayoutConstraint.activate([
+                content.topAnchor.constraint(equalTo:viewport.contentLayoutGuide.topAnchor),
+                content.bottomAnchor.constraint(equalTo:viewport.contentLayoutGuide.bottomAnchor),
+                content.leadingAnchor.constraint(equalTo:viewport.contentLayoutGuide.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo:viewport.contentLayoutGuide.trailingAnchor),
+                content.widthAnchor.constraint(equalTo:viewport.frameLayoutGuide.widthAnchor)
+            ])
+            optionContainer = content
+        }
         for option in page.options {
             let button = UIButton(type: .system)
             button.setTitle(option.uppercased(),for: .normal)
@@ -123,8 +159,10 @@ final class LongTask: UIResponder, UIApplicationDelegate {
                 }
                 self.render()
             },for: .touchUpInside)
-            stack.addArrangedSubview(button)
+            optionContainer.addArrangedSubview(button)
+            if page.scroll == true { button.heightAnchor.constraint(equalToConstant:92).isActive = true }
         }
         label("TOUCHES \(persisted == nil ? index : touches) WRONG \(wrong)",22,"task-receipt-"+nonce)
+        if page.scroll == true { stack.arrangedSubviews.last?.heightAnchor.constraint(equalToConstant:50).isActive = true }
     }
 }

@@ -631,8 +631,51 @@ def final_state_evidence(criteria,video_items,native_items):
     return True
 
 
+# Bounded list search in a disposable portrait fixture. Never infer a
+# scroll from arbitrary pixels or accept a model-authored coordinate.
+def scroll_anchor(planner,items):
+    criteria=getattr(planner,"criteria",{})
+    pending=[c for c in items if c.text in criteria and c.text not in planner.completed]
+    if len(pending)!=1: return None
+    anchor=pending[0]
+    if not 45<=anchor.y<=240 or any(c.text==criteria[anchor.text] for c in items):
+        return None
+    # A real content area must already be visible; don't swipe blank screens.
+    if len({c.text for c in items if 260<=c.y<=780})<2: return None
+    return anchor
+
+
+def scroll_evidence(anchor,prior,video,native):
+    """Require the same visible section and newly revealed common content."""
+    def unique(items):
+        matches=[c for c in items if c.text==anchor.text]
+        return len(matches)==1 and abs(matches[0].y-anchor.y)<=20 and abs(matches[0].x-anchor.x)<=20
+    if not unique(video) or not unique(native): return None
+    def body(items): return {c.text for c in items if 260<=c.y<=780}
+    old=body(prior)
+    new=body(video)&body(native)
+    # At least one genuinely new, consistently recognized row; a changed
+    # counter/status bar or a moving preexisting label alone is insufficient.
+    prior_labels={c.text for c in prior}
+    if not new-prior_labels or new==old: return None
+    def same_row(label):
+        a=[c for c in video if c.text==label]
+        b=[c for c in native if c.text==label]
+        if len(a)==len(b)==1 and abs(a[0].x-b[0].x)<=12 and abs(a[0].y-b[0].y)<=12:
+            return a[0],b[0]
+        return None
+    revealed=any(same_row(label) is not None for label in new-prior_labels)
+    moved=False
+    for label in new&old:
+        previous=[c for c in prior if c.text==label]
+        current=same_row(label)
+        if len(previous)==1 and current and all(previous[0].y-c.y>=20 and abs(c.x-previous[0].x)<=20 for c in current):
+            moved=True; break
+    return "scroll-new-content" if revealed and moved else None
+
+
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
-             authorize=False,require_final_values=False):
+             authorize=False,require_final_values=False,allow_scroll=False):
     end = time.monotonic()+seconds
     if isinstance(planner,(LocalPlanner,ContractPlanner)):
         criteria,declared=compile_operator_goal(goal)
@@ -659,6 +702,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     reuse=ios and not isinstance(source,NativeSource)
     previous_video=previous_native=None
     terminal_pending=False
+    scrolls=0
     def measure(phase,fn,*args,**kwargs):
         return device.timed(phase,fn,*args,**kwargs) if ios else fn(*args,**kwargs)
 
@@ -723,29 +767,44 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                     if not final_state_evidence(criteria,video_state,native_state):
                         raise SafeStop("terminal readback does not independently confirm every requested value")
             return {"completed":True,"steps":applied,"evidence":wanted,"history":history,
-                    "completion_evidence":"final-state-readback" if require_final_values else "transition-only"}
-        kind,item=planner.decision(goal,items,history,frame)
+                    "completion_evidence":"final-state-readback" if require_final_values else "transition-only","scrolls":scrolls}
+        anchor=scroll_anchor(planner,items) if allow_scroll and require_final_values and isinstance(planner,(LocalPlanner,ContractPlanner)) else None
+        if anchor is not None:
+            kind,item="scroll",anchor
+        else:
+            kind,item=planner.decision(goal,items,history,frame)
         if time.monotonic()>=end:
             raise SafeStop("task deadline reached")
-        if kind!="tap":
+        if kind not in {"tap","scroll"} or (kind=="scroll" and anchor is None):
             raise SafeStop("planner uncertain or premature finish; no gesture")
         if not authorize:
-            return {"completed":False,"proposal":item.text,"steps":0}
+            return {"completed":False,"proposal":("scroll:"+item.text if kind=="scroll" else item.text),"steps":0}
+        if kind=="scroll" and scrolls>=6:
+            raise SafeStop("bounded list search exhausted; no tap")
         if applied==max_steps:
             raise SafeStop("gesture budget exhausted")
-        args, dup = target_args(item,lang,items)
-        if len(dup)>1:
-            region=explicit_region(goal,item)
-            if not region or sum(c.region==region for c in dup)!=1:
-                raise SafeStop("ambiguous target; explicit unique region required")
-            args.target_region=region
+        args=None
+        if kind=="tap":
+            args, dup = target_args(item,lang,items)
+            if len(dup)>1:
+                region=explicit_region(goal,item)
+                if not region or sum(c.region==region for c in dup)!=1:
+                    raise SafeStop("ambiguous target; explicit unique region required")
+                args.target_region=region
         native = device.screenshot()
         if not codec_agrees(frame,native):
             stale+=1
             if stale>=3: raise SafeStop("screen continually changes; no gesture")
             continue
         try:
-            if prior_native is not None and prior_native.matches(native,lang):
+            if kind=="scroll":
+                native_items=measure("scroll_native_ocr",candidates,native,lang)
+                other=scroll_anchor(planner,native_items)
+                if other is None or other.text!=item.text or abs(other.x-item.x)>12 or abs(other.y-item.y)>12:
+                    raise SafeStop("scroll section not independently anchored")
+                # Refuse if either source sees the requested target, including
+                # a duplicate. Never scroll it out of view to resolve ambiguity.
+            elif prior_native is not None and prior_native.matches(native,lang):
                 emit(json.dumps({"ocr_reuse":"target_native","step":applied+1}))
                 measure("target_ocr_and_duplicate_guard",check_lossless_target,args,native,
                         {"action":"tap","x":item.x,"y":item.y},previous_native_ocr=prior_native)
@@ -756,7 +815,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             retry_observation(error,"before-input-native")
             continue
         except (AmbiguousVisualTarget,RuntimeError) as error:
-            raise SafeStop("target not independently anchored") from error
+            raise SafeStop("target or scroll section not independently anchored") from error
         # iOS already performs a fresh, exact, foreground-bracketed capture
         # inside act(), after geometry lookup and directly before dispatch.
         # Do not perform the same expensive capture twice. Android retains
@@ -770,15 +829,17 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if time.monotonic()>=end:
             raise SafeStop("task deadline reached before input")
         before=signature(items)
-        edge=(before,item.text,args.target_region)
+        edge=(before,kind,item.text,args.target_region if args else None)
         if edge in seen:
             raise SafeStop("repeated action on same verified state")
         seq = source.seq
-        emit(json.dumps({"proposal":item.text,"step":applied+1,"observed":[c.text for c in items]},ensure_ascii=False))
-        action={"action":"tap","x":item.x,"y":item.y}
+        emit(json.dumps({"proposal":item.text,"kind":kind,"step":applied+1,"observed":[c.text for c in items]},ensure_ascii=False))
+        action=({"action":"swipe","x":500,"y":710,"end_x":500,"end_y":430} if kind=="scroll"
+                else {"action":"tap","x":item.x,"y":item.y})
         if ios:
             try:
-                device.act(native,action,deadline=end)
+                if kind=="scroll": device.act(native,action,deadline=end,allow_swipe=True)
+                else: device.act(native,action,deadline=end)
             except InputFrameChanged:
                 # This exception can only be raised *before* the tap RPC.
                 # Delivery errors are never eligible for this retry.
@@ -790,6 +851,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             device.act(native,action)
         seen.add(edge)
         applied+=1
+        if kind=="scroll": scrolls+=1
         stale=0
         read_timeouts=0
         # Never retry a dispatched input. Require a distinct state observed on
@@ -820,7 +882,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 continue
             strict_terminal=(require_final_values and wanted and wanted not in before
                              and sum(c.text==wanted for c in changed)==1)
-            if (signature(changed)==before or (not strict_terminal and any(c.text==item.text for c in changed))):
+            if (signature(changed)==before or (kind=="tap" and not strict_terminal and any(c.text==item.text for c in changed))):
                 rejected["old_state"]+=1
                 continue
             if not ios:
@@ -840,8 +902,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 emit(json.dumps({"ocr_timeout":"after-input-native","attempt":rejected["ocr_timeout"],"step":applied}))
                 if rejected["ocr_timeout"]>2: break
                 continue
-            evidence=transition_evidence(planner,items,item,changed,native_items,wanted,
-                                         allow_terminal_readback=require_final_values)
+            evidence=(scroll_evidence(item,items,changed,native_items) if kind=="scroll" else
+                      transition_evidence(planner,items,item,changed,native_items,wanted,
+                                         allow_terminal_readback=require_final_values))
             if evidence is None:
                 rejected["ocr_mismatch"]+=1
                 last_ocr_mismatch={"video_labels":[c.text for c in changed][:16],
@@ -855,10 +918,10 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if reuse and not any(c.text==wanted for c in (*changed,*native_items)):
                 previous_video=(after,tuple(changed))
                 previous_native=native_observation
-            if hasattr(planner,"mark_verified"):
+            if kind=="tap" and hasattr(planner,"mark_verified"):
                 planner.mark_verified(items,item)
-            history.append({"tap":item.text,"new_labels":[c.text for c in changed][:16]})
-            emit(json.dumps({"verified_step":applied,"tap":item.text,"new_labels":history[-1]["new_labels"],
+            history.append({kind:item.text,"new_labels":[c.text for c in changed][:16]})
+            emit(json.dumps({"verified_step":applied,kind:item.text,"new_labels":history[-1]["new_labels"],
                              "verification_seconds":round(time.monotonic()-verify_start,2),
                              "transition_evidence":evidence,
                              "rejected_observations":rejected},ensure_ascii=False))
@@ -866,7 +929,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if not verified:
             emit(json.dumps({"verification_failed":applied,"seconds":round(time.monotonic()-verify_start,2),
                              "rejected_observations":rejected,"last_ocr_mismatch":last_ocr_mismatch},ensure_ascii=False))
-            raise SafeStop("dispatched tap outcome unverified; not retried")
+            raise SafeStop(f"dispatched {kind} outcome unverified; not retried")
     raise SafeStop("task deadline or gesture budget exhausted")
 
 
@@ -914,8 +977,10 @@ def main():
     p.add_argument("--seconds",type=int,default=420)
     p.add_argument("--capture",choices=["video","native"],default="video")
     p.add_argument("--authorize-sandbox",action="store_true")
+    p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
     p.add_argument("--transition-only",action="store_true",help="legacy synthetic click-receipt benchmark; does not prove final values")
     args=p.parse_args()
+    if args.allow_scroll and args.transition_only: p.error("scroll requires strict final-state readback")
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
     if args.goal_contract:
@@ -938,7 +1003,7 @@ def main():
     try:
         result=run_goal(device,source,planner,args.goal,args.lang,args.max_steps,args.seconds,args.done_label,
                         emit=lambda text: print(text,flush=True),authorize=args.authorize_sandbox,
-                        require_final_values=not args.transition_only)
+                        require_final_values=not args.transition_only,allow_scroll=args.allow_scroll)
         if isinstance(device,IOSTestDevice):
             print(json.dumps({"ios_profile":device.timing_report()}),flush=True)
         print(json.dumps({**result,"seconds":round(time.monotonic()-start,2),

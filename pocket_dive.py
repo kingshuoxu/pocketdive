@@ -348,9 +348,9 @@ class IOSTestDevice:
         self.assert_foreground()
         return frame
 
-    def act(self, frame, action, *, deadline=None):
+    def act(self, frame, action, *, deadline=None, allow_swipe=False):
         validate_action(action)
-        if action["action"] != "tap":
+        if action["action"] != "tap" and not (allow_swipe and action["action"]=="swipe"):
             raise ValueError("iOS prototype accepts only a reviewed single tap")
         rect=self.request("/window/rect")
         if not isinstance(rect,dict):
@@ -367,13 +367,17 @@ class IOSTestDevice:
         if deadline is not None and time.monotonic()>=deadline:
             raise RuntimeError("task deadline reached before input")
         units=lambda k,n: round(action[k]*(n-1)/999)
+        moves=[{"type":"pointerMove","duration":0,"origin":"viewport","x":units("x",w),"y":units("y",h)},
+               {"type":"pointerDown","button":0}]
+        if action["action"]=="swipe":
+            moves.append({"type":"pointerMove","duration":380,"origin":"viewport",
+                          "x":units("end_x",w),"y":units("end_y",h)})
+        else:
+            moves.append({"type":"pause","duration":60})
+        moves.append({"type":"pointerUp","button":0})
         try:
             self.request("/actions",{"actions":[{"type":"pointer","id":"finger",
-                "parameters":{"pointerType":"touch"},"actions":[
-                    {"type":"pointerMove","duration":0,"origin":"viewport","x":units("x",w),"y":units("y",h)},
-                    {"type":"pointerDown","button":0},
-                    {"type":"pause","duration":60},
-                    {"type":"pointerUp","button":0}]}]},timeout=self.input_timeout)
+                "parameters":{"pointerType":"touch"},"actions":moves}]},timeout=self.input_timeout)
         except (TimeoutError,OSError) as error:
             raise GestureDeliveryUnknown("iOS input did not return reliably; it will not be resent") from error
 

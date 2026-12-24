@@ -182,3 +182,28 @@ fixture-only expected outcomes are never supplied to the planner. Test
 controls are included separately from the old timing suite, and the expected
 refusal is not a completed positive task. Local OCR/loopback tests are not
 device acceptance; real simulator run results must be inspected separately.
+
+
+### Bounded list search (scroll prototype)
+
+`--allow-scroll` enables a bounded downward list search in the same disposable
+simulator fixture only, with normal strict final-state readback. It is not
+an arbitrary-app swipe capability and is not enabled for transition-only
+performance tests. A unique requested section must be visible near the top
+and its requested value must be absent from both independently inspected
+screens; the body must have visible content. The agent uses one fixed
+interior vertical gesture, never model-supplied coordinates. It requires
+independent new content at matching locations, a retained row moving upward, and the same section after
+each scroll; unchanged or uncertain delivery is not retried. Scrolling
+counts toward both the six-scroll and existing task gesture/deadline bounds.
+A visible exact match takes precedence; visible duplicates refuse rather
+than hiding them with a scroll. This does not establish global uniqueness of
+offscreen duplicate labels or support reverse search.
+
+The separate frozen scroll corpus checks two offscreen targets, one visible
+target (zero scrolls), and a visible duplicate negative control. The
+independent harness compares persisted values and touch receipt after app
+reopen; scroll counts come from agent-verified transitions, and an independent native
+fixture max-offset receipt must survive reopening (nonzero only for offscreen tasks). No historical performance or stateful cases change.
+Text-input, arbitrary cross-app handoffs and interruption recovery remain
+separate unfinished task families.

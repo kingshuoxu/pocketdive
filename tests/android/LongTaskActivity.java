@@ -13,6 +13,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.ScrollView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -41,7 +42,7 @@ public final class LongTaskActivity extends Activity {
             try {
                 if ("start".equals(mode)) {
                     SharedPreferences.Editor editor=persisted.edit().clear().putString("Language","English")
-                        .putInt("_touches",0).putInt("_wrong",0);
+                        .putInt("_touches",0).putInt("_wrong",0).putInt("_scroll_max",0);
                     for(int i=0;i<pages.length();i++) {
                         JSONObject page=pages.getJSONObject(i);
                         editor.putString(page.getString("title"),page.getString("initial"));
@@ -101,20 +102,41 @@ public final class LongTaskActivity extends Activity {
                         label(title+" = "+persisted.getString(title,"MISSING"),26);
                     }
                     label("Language = "+persisted.getString("Language","MISSING"),26);
+                    for(int i=0;i<pages.length();i++) if(pages.getJSONObject(i).optBoolean("scroll",false)) {
+                        int offset=persisted.getInt("_scroll_max",0);
+                        TextView metric=label("SCROLL OFFSET "+offset,18);
+                        metric.setContentDescription("SCROLL OFFSET "+nonce+" "+offset);
+                        break;
+                    }
                 }
                 receipt(22);
                 return;
             }
             JSONObject page=pages.getJSONObject(index);
-            label(page.getString("title").toUpperCase(java.util.Locale.ROOT),36);
+            boolean scroll=page.optBoolean("scroll",false);
+            TextView heading=label(page.getString("title").toUpperCase(java.util.Locale.ROOT),36);
+            LinearLayout optionContainer=root;
+            if(scroll) {
+                heading.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
+                ScrollView viewport=new ScrollView(this);
+                viewport.setFillViewport(false);
+                if(persisted!=null) viewport.setOnScrollChangeListener((v,x,y,oldX,oldY) -> {
+                    if(y>persisted.getInt("_scroll_max",0)) persisted.edit().putInt("_scroll_max",y).apply();
+                });
+                root.addView(viewport,new LinearLayout.LayoutParams(-1,0,5));
+                optionContainer=new LinearLayout(this);
+                optionContainer.setOrientation(LinearLayout.VERTICAL);
+                viewport.addView(optionContainer,new ScrollView.LayoutParams(-1,-2));
+            }
             JSONArray opts=page.getJSONArray("options");
             for(int i=0;i<opts.length();i++) {
                 String option=opts.getString(i);
                 Button b=new Button(this);
                 b.setText(option.toUpperCase(java.util.Locale.ROOT)); b.setTextColor(Color.BLACK);
                 b.setBackgroundColor(Color.rgb(245,245,245)); b.setTextSize(30);
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1);
-                lp.setMargins(30,20,30,20); root.addView(b,lp);
+                int row=Math.round(88*getResources().getDisplayMetrics().density);
+                LinearLayout.LayoutParams lp=scroll?new LinearLayout.LayoutParams(-1,row):new LinearLayout.LayoutParams(-1,0,1);
+                lp.setMargins(30,scroll?8:20,30,scroll?8:20); optionContainer.addView(b,lp);
                 b.setOnClickListener(v -> {
                     if(!option.equals(page.optString("correct"))) wrong++;
                     index++;
