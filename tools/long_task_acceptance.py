@@ -94,7 +94,7 @@ def wda_project(appium_home):
 
 def prebuild_wda(simulator,project,derived):
     # Split compilation from the WDA launch on the exact same simulator/SDK.
-    # Appium can then execute test-without-building using these products.
+    # The same products support direct simulator launch or legacy xcodebuild.
     started=time.monotonic()
     print(json.dumps({"ios_startup":"wda_build_started","simulator":simulator}),flush=True)
     subprocess.run(["xcodebuild","build-for-testing","-project",str(project),
@@ -111,19 +111,64 @@ def prebuild_wda(simulator,project,derived):
                       "test_run_files":len(xctestruns)}),flush=True)
 
 
-def connect_ios_wda(simulator,derived):
+def connect_ios_wda(simulator,derived,mode="preinstalled"):
+    if mode not in {"preinstalled","xcodebuild"}:
+        raise ValueError("unknown WDA launch mode")
     started=time.monotonic()
-    print(json.dumps({"ios_startup":"wda_launch_started"}),flush=True)
-    response=request("/session",{"capabilities":{"alwaysMatch":{
+    runner=Path(derived)/"Build/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app"
+    if not runner.is_dir():
+        raise RuntimeError("WDA runner app is missing; no session requested")
+    caps={
         "platformName":"iOS","appium:automationName":"XCUITest","appium:udid":simulator,
         "appium:bundleId":BUNDLE,"appium:isHeadless":True,"appium:noReset":True,
         "appium:autoLaunch":False,"appium:forceAppLaunch":False,"appium:skipLogCapture":True,
-        "appium:derivedDataPath":str(derived),"appium:usePrebuiltWDA":True,"appium:showXcodeLog":True,
-        "appium:mjpegServerPort":9100,"appium:wdaStartupRetries":1,"appium:wdaLaunchTimeout":360000,
-        "appium:newCommandTimeout":900}}},timeout=430)
-    sid=response["sessionId"]
-    print(json.dumps({"ios_startup":"wda_ready","seconds":round(time.monotonic()-started,2)}),flush=True)
+        "appium:showXcodeLog":True,"appium:mjpegServerPort":9100,
+        "appium:wdaLaunchTimeout":360000,"appium:newCommandTimeout":900}
+    if mode=="preinstalled":
+        # The pinned driver's documented simctl launch avoids xcodebuild
+        # test-without-building and its XCTest orchestration. The app was
+        # compiled for this exact SDK/simulator, not downloaded externally.
+        # Do not issue a second POST /session if the first response is lost.
+        caps.update({"appium:usePreinstalledWDA":True,
+                     "appium:prebuiltWDAPath":str(runner),
+                     "appium:useNewWDA":True})
+    else:
+        caps.update({"appium:derivedDataPath":str(derived),
+                     "appium:usePrebuiltWDA":True,"appium:wdaStartupRetries":1})
+    print(json.dumps({"ios_startup":"wda_launch_started","mode":mode}),flush=True)
+    try:
+        response=request("/session",{"capabilities":{"alwaysMatch":caps}},timeout=430)
+        sid=response.get("sessionId") if isinstance(response,dict) else None
+        if not isinstance(sid,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",sid):
+            raise RuntimeError("WDA session response missing valid session ID")
+    except (RuntimeError,OSError,ValueError):
+        print(json.dumps({"ios_startup":"wda_launch_failed","mode":mode,
+                          "seconds":round(time.monotonic()-started,2)}),flush=True)
+        report_wda_startup_diagnostics()
+        raise
+    print(json.dumps({"ios_startup":"wda_ready","mode":mode,
+                      "seconds":round(time.monotonic()-started,2)}),flush=True)
     return sid
+
+
+def report_wda_startup_diagnostics():
+    """Snapshot fixed startup signals before the CI trap stops the simulator."""
+    temp=os.environ.get("RUNNER_TEMP")
+    if not temp: return
+    try:
+        path=Path(temp)/"ios-appium.log"
+        with path.open("rb") as stream:
+            stream.seek(max(0,path.stat().st_size-2_000_000))
+            tail=stream.read(2_000_000).decode("utf-8",errors="replace")
+    except OSError:
+        return
+    signals={"connection_refused":r"ECONNREFUSED",
+             "instruments_interrupt":r"DTServiceHubClient|connection interrupted",
+             "xcode_test_start":r"Testing started|Test Suite",
+             "simctl_launch":r"simctl[^\n]*launch",
+             "wda_listening":r"ServerURLHere|WebDriverAgent.*listening"}
+    counts={key:len(re.findall(pattern,tail,re.I)) for key,pattern in signals.items()}
+    print(json.dumps({"ios_startup":"wda_failure_signals","counts":counts}),flush=True)
 
 
 IOS_STREAM_SETTINGS={"screenshotQuality":0,"mjpegServerFramerate":8,"mjpegServerScreenshotQuality":85}
@@ -592,6 +637,7 @@ def main():
     g.add_argument("--serial")
     g.add_argument("--simulator")
     p.add_argument("--fixture",type=Path)
+    p.add_argument("--wda-launch",choices=["preinstalled","xcodebuild"],default="preinstalled")
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--shard",type=int,choices=range(3))
     group.add_argument("--case-index",type=int,choices=range(6))
@@ -625,7 +671,7 @@ def main():
             home=Path(os.environ.get("APPIUM_HOME",str(Path.home()/".appium")))
             wda_dir=tempfile.TemporaryDirectory(prefix="pocketdive-wda-")
             prebuild_wda(args.simulator,wda_project(home),Path(wda_dir.name))
-            sid=connect_ios_wda(args.simulator,Path(wda_dir.name))
+            sid=connect_ios_wda(args.simulator,Path(wda_dir.name),args.wda_launch)
             configure_ios_wda(sid)
         for i,case in enumerate(cases):
             print("Starting frozen "+case["id"],flush=True)

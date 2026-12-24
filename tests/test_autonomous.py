@@ -380,13 +380,46 @@ class AgentTest(unittest.TestCase):
             self.assertNotIn("test-without-building",cmd)
             self.assertIn("platform=iOS Simulator,id=sim",cmd)
             with patch("tools.long_task_acceptance.request",return_value={"sessionId":"sid"}) as req:
-                self.assertEqual(connect_ios_wda("sim",derived),"sid")
+                self.assertEqual(connect_ios_wda("sim",derived,"xcodebuild"),"sid")
             caps=req.call_args.args[1]["capabilities"]["alwaysMatch"]
             self.assertTrue(caps["appium:usePrebuiltWDA"])
             self.assertEqual(caps["appium:derivedDataPath"],str(derived))
             self.assertEqual(caps["appium:udid"],"sim")
             self.assertFalse(caps["appium:autoLaunch"])
             self.assertGreater(req.call_args.kwargs["timeout"],caps["appium:wdaLaunchTimeout"]/1000)
+
+    def test_wda_direct_launcher_uses_same_compiled_runner_and_no_retry(self):
+        from tools.long_task_acceptance import connect_ios_wda
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            derived=Path(d)
+            runner=derived/"Build/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app"
+            with patch("tools.long_task_acceptance.request") as req:
+                with self.assertRaisesRegex(RuntimeError,"runner app is missing"):
+                    connect_ios_wda("sim",derived)
+                req.assert_not_called()
+            runner.mkdir(parents=True)
+            with patch("tools.long_task_acceptance.request",return_value={"sessionId":"sid"}) as req:
+                self.assertEqual(connect_ios_wda("sim",derived),"sid")
+                caps=req.call_args.args[1]["capabilities"]["alwaysMatch"]
+                self.assertTrue(caps["appium:usePreinstalledWDA"])
+                self.assertEqual(caps["appium:prebuiltWDAPath"],str(runner))
+                self.assertEqual(caps["appium:udid"],"sim")
+                self.assertFalse(caps["appium:autoLaunch"])
+                self.assertNotIn("appium:usePrebuiltWDA",caps)
+                self.assertNotIn("appium:derivedDataPath",caps)
+                self.assertEqual(req.call_count,1)
+            for failure in (TimeoutError(),RuntimeError("failed"),{"sessionId":"bad/path"}):
+                with self.subTest(failure=failure), \
+                     patch("tools.long_task_acceptance.request") as req, \
+                     patch("tools.long_task_acceptance.report_wda_startup_diagnostics") as report:
+                    if isinstance(failure,Exception): req.side_effect=failure
+                    else: req.return_value=failure
+                    with self.assertRaises((RuntimeError,OSError)):
+                        connect_ios_wda("sim",derived)
+                    self.assertEqual(req.call_count,1)
+                    report.assert_called_once()
 
     def test_wda_settings_uses_bounded_timeout_and_readback(self):
         from tools.long_task_acceptance import configure_ios_wda, IOS_STREAM_SETTINGS
