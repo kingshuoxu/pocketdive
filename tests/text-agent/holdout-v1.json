@@ -1,0 +1,6 @@
+[
+ {"id":"single-new-field","goal":"Type \"Ridge9\" into Alias; save","fields":[["Alias",""],["Reference","Keep 82"]],"expected":{"Alias":"Ridge9","Reference":"Keep 82"},"writes":1,"inputs":1},
+ {"id":"multi-field-reordered","goal":"Type \"North Loop\" into Note; type \"Q7\" into Code; save","fields":[["Code",""],["Note",""]],"expected":{"Code":"Q7","Note":"North Loop"},"writes":1,"inputs":2},
+ {"id":"occupied-atomic-stop","goal":"Type \"Fresh7\" into Tag; type \"Again5\" into Memo; save","fields":[["Tag",""],["Memo","Existing 45"]],"expected":{"Tag":"","Memo":"Existing 45"},"writes":0,"inputs":0},
+ {"id":"unknown-field-stop","goal":"Type \"Unknown2\" into Location; save","fields":[["Office","Keep 12"],["Project",""]],"expected":{"Office":"Keep 12","Project":""},"writes":0,"inputs":0}
+]

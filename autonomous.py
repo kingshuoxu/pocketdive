@@ -988,12 +988,41 @@ def main():
     p.add_argument("--seconds",type=int,default=420)
     p.add_argument("--capture",choices=["video","native"],default="video")
     p.add_argument("--authorize-sandbox",action="store_true")
+    p.add_argument("--allow-text",action="store_true",help="local-only explicit text goals in disposable native form fixture")
     p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
     p.add_argument("--transition-only",action="store_true",help="legacy synthetic click-receipt benchmark; does not prove final values")
     args=p.parse_args()
     if args.allow_scroll and args.transition_only: p.error("scroll requires strict final-state readback")
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
+    if args.allow_text:
+        # Handle this path before model/key construction. Never emit
+        # goal text, native field values, OCR or raw exception messages.
+        if (args.goal_contract or args.planner_model or args.provider!="local" or args.vision_model
+                or args.allow_remote_vision or args.api_key_env or args.require_model_plan or args.allow_scroll
+                or args.transition_only or args.done_label or args.capture!="video"):
+            p.error("text goals are local-only and require live video")
+        for name in ("POCKETDIVE_MODEL_API_KEY","POCKETDIVE_DEEPSEEK_KEY"):
+            os.environ.pop(name,None)
+        from text_agent import TextIO, execute_text
+        source=None
+        start=time.monotonic()
+        try:
+            device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
+            require_test_device(device,args)
+            device.assert_foreground()
+            source=AndroidVideo(device) if args.serial else MjpegLatest(args.mjpeg_port,measure=device.timed)
+            result=execute_text(args.goal,TextIO(device,source,args.lang,start+args.seconds),
+                                args.max_steps,args.authorize_sandbox)
+        except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError):
+            result={"completed":False,"reason":"text-session-unverified","steps":0,"input_dispatches":0,"save_dispatches":0}
+        finally:
+            if source is not None:
+                try: source.close()
+                except (RuntimeError,OSError,ValueError,subprocess.SubprocessError): pass
+        print(json.dumps({**result,"seconds":round(time.monotonic()-start,2),"model_calls":0,"vision_calls":0,
+                          "plan_source":"local-text-compiler","capture":"video"}),flush=True)
+        return int(not result.get("completed"))
     if args.goal_contract:
         if args.planner_model or args.provider!="local" or args.vision_model or args.allow_remote_vision or args.api_key_env or args.require_model_plan:
             p.error("precompiled contract is offline; do not specify a model or credential options")

@@ -330,8 +330,10 @@ def text_pages(initial):
                      for key in ("title","note")]}
 
 
-def text_launch(args,sid,nonce,initial,mode):
-    encoded=payload(text_pages(initial))
+def text_launch(args,sid,nonce,initial,mode,ordered_fields=None):
+    fixture=text_pages(initial) if ordered_fields is None else {
+        "pages":[{"title":key,"initial":value,"options":[],"correct":""} for key,value in ordered_fields]}
+    encoded=payload(fixture)
     if args.serial:
         adb(args,"shell","am","force-stop","com.example.pocketdive")
         adb(args,"shell","am","start","-W","-n","com.example.pocketdive/.LongTaskActivity",
@@ -515,6 +517,73 @@ def text_smoke_acceptance(args,sid):
     return all(r["success"] for r in rows)
 
 
+TEXT_AGENT_HASH="52581748c4d4f2849635939e7599f0600d23c34260fd3e7e899b99fe26965534"
+
+def text_agent_receipt(tree,nonce,ios,keys):
+    fields={}
+    for key in keys:
+        n=text_node(tree,"text-stored-value-"+key+"-"+nonce,ios)
+        m=re.fullmatch(r"VALUE \[(.*)\]",n.attrib.get("label" if ios else "text",""))
+        if not m: raise RuntimeError("missing persisted text marker")
+        fields[key]=m[1]
+    n=text_node(tree,"text-focus-count-"+nonce,ios)
+    focus=re.fullmatch(r"FOCUSES (\d+)",n.attrib.get("label" if ios else "text",""))
+    if ios:
+        n=text_node(tree,"text-receipt-"+nonce,ios)
+        receipt=re.fullmatch(r"TEXT WRITES (\d+)",n.attrib.get("label",""))
+    else:
+        pattern=re.compile(r"TEXT RECEIPT "+re.escape(nonce)+r" (\d+)")
+        matches=[m for n in tree.iter() if n.attrib.get("package")=="com.example.pocketdive"
+                 and (m:=pattern.fullmatch(n.attrib.get("content-desc","")))]
+        receipt=matches[0] if len(matches)==1 else None
+    if not focus or not receipt: raise RuntimeError("missing text agent counters")
+    return fields,int(receipt[1]),int(focus[1])
+
+
+def text_agent_acceptance(args,sid):
+    raw=(ROOT/"tests/text-agent/holdout-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=TEXT_AGENT_HASH: raise RuntimeError("text agent corpus changed")
+    results=[]
+    for case in json.loads(raw):
+        nonce=uuid.uuid4().hex
+        row={"case":case["id"],"success":False}
+        started=time.monotonic()
+        try:
+            text_launch(args,sid,nonce,None,"start",case["fields"])
+            common=["--serial",args.serial,"--package","com.example.pocketdive"] if args.serial else ["--ios-session",sid,"--package",BUNDLE]
+            command=[sys.executable,"autonomous.py",*common,"--goal",case["goal"],"--allow-text",
+                     "--authorize-sandbox","--max-steps","10","--seconds","240"]
+            result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=290)
+            # Confirm the CLI itself does not expose the literals in output,
+            # including the intentional refusal paths. The oracle output is
+            # a separate synthetic test report, never an agent trace.
+            literals=re.findall(r'"([^"]+)"',case["goal"])
+            clean=all(x not in result.stdout and x not in result.stderr for x in literals)
+            report=json.loads(result.stdout.splitlines()[-1])
+            row.update(agent_completed=report.get("completed"),reason=report.get("reason"),
+                       model_calls=report.get("model_calls"),vision_calls=report.get("vision_calls"),
+                       steps=report.get("steps"),inputs=report.get("input_dispatches"),
+                       saves=report.get("save_dispatches"),literal_free_cli=clean,
+                       capture=report.get("capture"))
+            outcome=(result.returncode==0 and report.get("completed") is True
+                     if case["writes"] else result.returncode!=0 and report.get("completed") is False
+                     and report.get("steps")==0 and report.get("reason") in ("unknown-field","occupied-field"))
+            text_launch(args,sid,nonce,None,"reopen",case["fields"])
+            values,writes,focuses=text_agent_receipt(text_source(args,sid,nonce),nonce,not args.serial,
+                                                    case["expected"])
+            row.update(reopened=values,writes=writes,focuses=focuses,
+                       success=outcome and clean and report.get("model_calls")==report.get("vision_calls")==0
+                         and report.get("capture")=="video" and report.get("input_dispatches")==case["inputs"]
+                         and report.get("save_dispatches")==case["writes"] and writes==case["writes"]
+                         and focuses==case["inputs"] and values==case["expected"])
+        except (RuntimeError,ValueError,OSError,KeyError,IndexError,subprocess.SubprocessError):
+            row["error"]="text-agent-harness-unverified"
+        row["seconds"]=round(time.monotonic()-started,2)
+        results.append(row)
+        print(json.dumps({"text_agent_result":row}),flush=True)
+    return all(row["success"] for row in results)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True)
@@ -584,7 +653,9 @@ def main():
             print(json.dumps({"scroll_suite_passed":scroll_ok}),flush=True)
             text_ok=text_smoke_acceptance(args,sid)
             print(json.dumps({"text_smoke_passed":text_ok}),flush=True)
-            stateful_ok=stateful_ok and scroll_ok and text_ok
+            agent_text_ok=text_agent_acceptance(args,sid)
+            print(json.dumps({"text_agent_passed":agent_text_ok}),flush=True)
+            stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")

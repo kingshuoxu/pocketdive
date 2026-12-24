@@ -79,12 +79,13 @@ final class LongTask: UIResponder, UIApplicationDelegate, UIScrollViewDelegate {
     // Independent native-input fixture. The supplied pages contain only
     // initial values; the actual text field contents are persisted on SAVE.
     private func renderTextSmoke(_ mode: String) -> Bool {
-        guard mode == "start" || mode == "reopen", pages.map({$0.title}) == ["title","note"],
+        guard mode == "start" || mode == "reopen", pages.count == 2, Set(pages.map({$0.title.lowercased()})).count == 2,
+              pages.allSatisfy({$0.title.range(of:"^[A-Za-z][A-Za-z0-9 ]{0,23}$", options:.regularExpression) != nil}),
               let store = UserDefaults(suiteName:"pocket-text-"+nonce) else { return false }
         if mode == "start" {
             store.removePersistentDomain(forName:"pocket-text-"+nonce)
             for page in pages { guard let initial = page.initial else { return false }; store.set(initial,forKey:page.title) }
-            store.set(0,forKey:"writes")
+            store.set(0,forKey:"writes"); store.set(0,forKey:"focuses")
         } else if store.object(forKey:"writes") == nil { return false }
         controller.view.backgroundColor = .white
         controller.overrideUserInterfaceStyle = .light
@@ -102,26 +103,32 @@ final class LongTask: UIResponder, UIApplicationDelegate, UIScrollViewDelegate {
         }
         let receipt = row("TEXT WRITES "+String(store.integer(forKey:"writes")),"text-receipt-"+nonce)
         if mode == "reopen" {
-            for page in pages { _ = row(store.string(forKey:page.title) ?? "MISSING","text-stored-"+page.title+"-"+nonce) }
+            _ = row("FOCUSES "+String(store.integer(forKey:"focuses")),"text-focus-count-"+nonce)
+            for page in pages {
+                let actual=store.string(forKey:page.title) ?? "MISSING"
+                _ = row(actual,"text-stored-"+page.title+"-"+nonce)
+                _ = row("VALUE ["+actual+"]","text-stored-value-"+page.title+"-"+nonce)
+            }
         } else {
             let focus = row("FOCUS none","text-focus-"+nonce)
             var fields: [UITextField] = []
             for page in pages {
                 let key = page.title
-                _ = row(key,"text-label-"+key+"-"+nonce)
+                row(key,"text-label-"+key+"-"+nonce).font = .systemFont(ofSize:22,weight:.bold)
                 let field = UITextField(); field.borderStyle = .roundedRect
                 field.text = store.string(forKey:key); field.accessibilityIdentifier = "text-field-"+key+"-"+nonce
                 field.autocorrectionType = .no; field.autocapitalizationType = .none
                 field.smartQuotesType = .no; field.smartDashesType = .no
                 field.heightAnchor.constraint(equalToConstant:42).isActive = true
-                field.addAction(UIAction { _ in focus.text = "FOCUS "+key },for:.editingDidBegin)
+                field.addAction(UIAction { _ in store.set(store.integer(forKey:"focuses")+1,forKey:"focuses"); focus.text = "FOCUS "+key },for:.editingDidBegin)
                 field.addAction(UIAction { _ in focus.text = "FOCUS none" },for:.editingDidEnd)
                 form.addArrangedSubview(field); fields.append(field)
             }
             let save = UIButton(type:.system); save.setTitle("SAVE",for:.normal); save.accessibilityIdentifier = "text-save-"+nonce
+            save.titleLabel?.font = .systemFont(ofSize:22,weight:.bold); save.setTitleColor(.black,for:.normal)
             save.heightAnchor.constraint(equalToConstant:44).isActive = true
             save.addAction(UIAction { _ in
-                for (key,field) in zip(["title","note"],fields) { store.set(field.text ?? "",forKey:key) }
+                for (key,field) in zip(self.pages.map({$0.title}),fields) { store.set(field.text ?? "",forKey:key) }
                 let writes = store.integer(forKey:"writes")+1; store.set(writes,forKey:"writes")
                 receipt.text = "TEXT WRITES "+String(writes)
             },for:.touchUpInside)

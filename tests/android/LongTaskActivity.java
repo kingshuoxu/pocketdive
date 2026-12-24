@@ -80,18 +80,27 @@ public final class LongTaskActivity extends Activity {
     // to it. Only the actual edited values may be committed.
     private void renderTextSmoke(String mode) throws Exception {
         if(!"start".equals(mode) && !"reopen".equals(mode)) throw new IllegalArgumentException();
-        if(pages.length()!=2 || !"title".equals(pages.getJSONObject(0).getString("title"))
-            || !"note".equals(pages.getJSONObject(1).getString("title"))) throw new IllegalArgumentException();
+        if(pages.length()!=2) throw new IllegalArgumentException();
+        final String[] keys={pages.getJSONObject(0).getString("title"),pages.getJSONObject(1).getString("title")};
+        if(keys[0].equalsIgnoreCase(keys[1]) || !keys[0].matches("[A-Za-z][A-Za-z0-9 ]{0,23}")
+            || !keys[1].matches("[A-Za-z][A-Za-z0-9 ]{0,23}")) throw new IllegalArgumentException();
         SharedPreferences store=getSharedPreferences("pocket-text-"+nonce,MODE_PRIVATE);
         if("start".equals(mode)) {
-            if(!store.edit().clear().putString("title",pages.getJSONObject(0).getString("initial"))
-                    .putString("note",pages.getJSONObject(1).getString("initial")).putInt("writes",0).commit())
+            if(!store.edit().clear().putString(keys[0],pages.getJSONObject(0).getString("initial"))
+                    .putString(keys[1],pages.getJSONObject(1).getString("initial")).putInt("writes",0).putInt("focuses",0).commit())
                 throw new IllegalStateException("initial state not saved");
         } else if(!store.contains("writes")) throw new IllegalStateException("missing state");
         getWindow().getDecorView().setSystemUiVisibility(0);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        LinearLayout box=new LinearLayout(this);
+        // Keep the disposable form's continuous capture alive even while
+        // no field is focused; this mirrors the existing long-task fixture.
+        LinearLayout box=new LinearLayout(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas); postInvalidateDelayed(100);
+            }
+        };
+        box.setBackgroundColor(Color.WHITE);
         box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24,16,24,16);
         box.setFocusableInTouchMode(true); setContentView(box);
         TextView receipt=new TextView(this);
@@ -99,34 +108,38 @@ public final class LongTaskActivity extends Activity {
         receipt.setContentDescription("TEXT RECEIPT "+nonce+" "+store.getInt("writes",0));
         box.addView(receipt);
         if("reopen".equals(mode)) {
-            for(String key:new String[]{"title","note"}) {
+            TextView counter=new TextView(this); counter.setText("FOCUSES "+store.getInt("focuses",0));
+            counter.setContentDescription("text-focus-count-"+nonce); box.addView(counter);
+            for(String key:keys) {
                 TextView value=new TextView(this); value.setText(store.getString(key,"MISSING"));
                 value.setContentDescription("text-stored-"+key+"-"+nonce); box.addView(value);
+                TextView marker=new TextView(this); marker.setText("VALUE ["+store.getString(key,"MISSING")+"]");
+                marker.setContentDescription("text-stored-value-"+key+"-"+nonce); box.addView(marker);
             }
             return;
         }
         TextView focus=new TextView(this); focus.setText("FOCUS NONE"); box.addView(focus);
         focus.setContentDescription("TEXT FOCUS "+nonce+" none");
         EditText[] fields=new EditText[2];
-        final String[] keys={"title","note"};
         for(int i=0;i<2;i++) {
             final String key=keys[i];
-            TextView label=new TextView(this); label.setText(key); box.addView(label);
+            TextView label=new TextView(this); label.setText(key);
+            label.setTextSize(22); label.setContentDescription("text-label-"+key+"-"+nonce); box.addView(label);
             EditText field=new EditText(this);
             field.setSingleLine(true); field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             field.setText(store.getString(key,"")); field.setTextSize(20);
             field.setContentDescription("text-field-"+key+"-"+nonce);
             field.setOnFocusChangeListener((v,hasFocus)->{
-                if(hasFocus) { focus.setText("FOCUS "+key); focus.setContentDescription("TEXT FOCUS "+nonce+" "+key); }
+                if(hasFocus) { store.edit().putInt("focuses",store.getInt("focuses",0)+1).apply(); focus.setText("FOCUS "+key); focus.setContentDescription("TEXT FOCUS "+nonce+" "+key); }
                 else { focus.setText("FOCUS NONE"); focus.setContentDescription("TEXT FOCUS "+nonce+" none"); }
             });
             fields[i]=field; box.addView(field);
         }
-        Button save=new Button(this); save.setText("SAVE"); save.setContentDescription("text-save-"+nonce);
+        Button save=new Button(this); save.setText("SAVE"); save.setTextSize(20); save.setContentDescription("text-save-"+nonce);
         save.setOnClickListener(v->{
             int writes=store.getInt("writes",0)+1;
-            if(!store.edit().putString("title",fields[0].getText().toString())
-                    .putString("note",fields[1].getText().toString()).putInt("writes",writes).commit())
+            if(!store.edit().putString(keys[0],fields[0].getText().toString())
+                    .putString(keys[1],fields[1].getText().toString()).putInt("writes",writes).commit())
                 throw new IllegalStateException("save failed");
             receipt.setText("TEXT WRITES "+writes); receipt.setContentDescription("TEXT RECEIPT "+nonce+" "+writes);
         });

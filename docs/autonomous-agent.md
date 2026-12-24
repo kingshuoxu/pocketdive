@@ -205,5 +205,22 @@ target (zero scrolls), and a visible duplicate negative control. The
 independent harness compares persisted values and touch receipt after app
 reopen; scroll counts come from agent-verified transitions, and an independent native
 fixture max-offset receipt must survive reopening (nonzero only for offscreen tasks). No historical performance or stateful cases change.
-Text-input, arbitrary cross-app handoffs and interruption recovery remain
-separate unfinished task families.
+### Explicit text entry (local-only prototype)
+
+For the disposable two-field test form, `--allow-text` accepts a bounded
+explicit goal such as `Type "Ridge9" into Alias; save` or several semicolon-
+separated assignments followed by `save`. Literal case is preserved; only
+ASCII letters, digits and single inter-word spaces are supported. All target
+fields must be uniquely visible and empty before the first gesture. The
+controller confirms the label in both continuous video and a fresh lossless
+screenshot, corroborates its native field and focus, checks exact values and
+unrelated fields after every input, then permits one explicit SAVE. It fails
+closed on uncertain dispatch, conflicting labels, occupied fields or unknown
+targets. No remote model configuration or native-only capture is accepted.
+The executor does not emit the literal or OCR/field contents to its logs.
+The independent synthetic harness verifies persisted values and focus/save
+counts after restarting the fixture; it is separate from click, scroll and
+native-input mechanism benchmarks. The form uses fixture-specific native
+metadata guards and is not general-purpose text entry, Chinese IME, or
+arbitrary application automation. Arbitrary cross-app handoffs and
+interruption recovery remain unfinished task families.
