@@ -159,7 +159,8 @@ def labels(frame,lang):
 def caret_only_change(previous,current,focused,target):
     """Reuse OCR only across a thin, localized change INSIDE the focused
     field and OUTSIDE the next control. The hardware guard still checks
-    the entire newly captured frame for exact equality before dispatch.
+    the entire newly captured frame for exact equality against an independently
+    corroborated full-frame reference before dispatch.
     """
     if previous==current: return True
     if focused is None or (previous.width,previous.height)!=(current.width,current.height): return False
@@ -261,6 +262,7 @@ class TextIO:
     def click(self,form,still,key):
         initial=form
         reference=still
+        alternate=None
         for _ in range(4):
             self.deadline()
             box=form.save if key=="save" else form.fields[key].control
@@ -270,7 +272,11 @@ class TextIO:
             # after geometry lookup. Do not duplicate that capture here.
             try:
                 if self.ios:
-                    self.device.act(still,action,deadline=self.end)
+                    if alternate is None:
+                        self.device.act(still,action,deadline=self.end)
+                    else:
+                        matched=self.device.act(still,action,deadline=self.end,alternate_frame=alternate)
+                        if matched is True: self.note("caret-alternate-exact-match")
                     return
                 if self.device.screenshot()==still:
                     self.device.act(still,action)
@@ -283,18 +289,30 @@ class TextIO:
             if form!=initial: raise TextStop("native-form-changed-before-click")
             frame,now=self.read(self.pair)
             focused=form.fields[form.focus].control if form.focus in form.fields else None
-            if caret_only_change(reference,now,focused,box):
-                # The original fully corroborated OCR outside the focused
-                # caret is unchanged; native state/focus/geometry is exact.
-                # Rebase on the *new* full frame, then device.act still
-                # requires exact equality of every pixel before sending.
+            label=form.save if key=="save" else form.fields[key].label
+            protected=Box(min(box.x1,label.x1),min(box.y1,label.y1),
+                          max(box.x2,label.x2),max(box.y2,label.y2))
+            if caret_only_change(reference,now,focused,protected):
+                # Keep at most two actual independently corroborated lossless
+                # frames, scoped to this one click on an unchanged form.
+                # A final snapshot must exactly match one of these observed
+                # states. No novel pixels/appearance or generalized mask.
+                other=None
+                if self.ios and now!=reference:
+                    other=reference
+                elif self.ios and now==reference and still!=reference and alternate==reference:
+                    # The other phase was already eligible on this click.
+                    other=still
+                if other is not None and self.native()!=initial:
+                    raise TextStop("native-form-changed-before-click")
+                alternate=other
                 self.note("caret-only-rebase")
             else:
                 v,n=self.read(lambda:(labels(frame,self.lang),labels(now,self.lang)))
-                label=form.save if key=="save" else form.fields[key].label
                 if not visible_label(key,label,v,n):
                     raise TextStop("visual-anchor-changed-before-click")
                 reference=now
+                alternate=None
                 self.note("full-ocr-reacquired")
             still=now
         raise TextStop("pixel-freshness-exhausted-before-click")

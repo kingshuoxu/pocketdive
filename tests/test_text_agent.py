@@ -155,6 +155,7 @@ class TextAgentTest(unittest.TestCase):
             calls.append(frame)
             if len(calls)==1: raise InputFrameChanged("not dispatched")
             self.assertEqual(frame,now)
+            self.assertEqual(kwargs["alternate_frame"],before)
         device=SimpleNamespace(act=act)
         io=TextIO(device,None,"eng",time.monotonic()+20);io.ios=True
         with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(now,now)), \
@@ -162,6 +163,97 @@ class TextAgentTest(unittest.TestCase):
             io.click(form,before,"save")
         self.assertEqual(len(calls),2)
         self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1})
+
+    def test_alternating_caret_phase_completes_with_one_real_adapter_dispatch(self):
+        from pocket_dive import Frame,IOSTestDevice
+        from unittest.mock import Mock
+        import time
+        # Different synthetic form labels/order from frozen E2E cases.
+        form=replace(FakeIO({"caption":"Filled","category":""}).form,focus="caption")
+        w,h=200,400
+        before=Frame(w,h,bytes(w*h*3));rgb=bytearray(before.rgb)
+        for y in range(65,80): rgb[(y*w+70)*3]=255
+        blink=Frame(w,h,bytes(rgb))
+        device=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+        rect={"x":0,"y":0,"width":200,"height":400}
+        device.request=Mock(side_effect=[rect,rect,None])
+        device.screenshot=Mock(side_effect=[blink,before])
+        io=TextIO(device,None,"eng",time.monotonic()+20)
+        with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(blink,blink)), \
+             patch("text_agent.labels",side_effect=AssertionError("full OCR unnecessary")):
+            io.click(form,before,"category")
+        self.assertEqual(sum(c.args[0]=="/actions" for c in device.request.call_args_list),1)
+        self.assertEqual(device.screenshot.call_count,2)
+        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1,"caret-alternate-exact-match":1})
+
+    def test_rebase_rejects_state_change_during_corroboration(self):
+        from pocket_dive import Frame, InputFrameChanged
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import time
+        w,h=200,400
+        before=Frame(w,h,bytes(w*h*3))
+        rgb=bytearray(before.rgb)
+        for y in range(65,80): rgb[(y*w+100)*3]=255
+        now=Frame(w,h,bytes(rgb))
+        form=replace(FakeIO({"first":"Typed","second":"Keep"}).form,focus="first")
+        device=SimpleNamespace(act=Mock(side_effect=InputFrameChanged("not dispatched")))
+        io=TextIO(device,None,"eng",time.monotonic()+20);io.ios=True
+        with patch.object(io,"native",side_effect=[form,replace(form,writes=1)]), \
+             patch.object(io,"pair",return_value=(now,now)), \
+             self.assertRaisesRegex(TextStop,"native-form-changed"):
+            io.click(form,before,"save")
+        self.assertEqual(device.act.call_count,1)
+
+    def test_unrelated_pixel_change_drops_alternate_and_recognizes_both_sources(self):
+        from pocket_dive import Frame,InputFrameChanged
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import time
+        w,h=200,400
+        before=Frame(w,h,bytes(w*h*3))
+        rgb=bytearray(before.rgb);rgb[0]=255
+        changed=Frame(w,h,bytes(rgb))
+        form=replace(FakeIO({"first":"Typed","second":""}).form,focus="first")
+        device=SimpleNamespace(act=Mock(side_effect=[InputFrameChanged("not dispatched"),None]))
+        io=TextIO(device,None,"eng",time.monotonic()+20);io.ios=True
+        label=[("second",*form.fields["second"].label.center())]
+        with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(changed,changed)), \
+             patch("text_agent.labels",return_value=label) as recognize:
+            io.click(form,before,"second")
+        self.assertEqual(recognize.call_count,2)
+        self.assertNotIn("alternate_frame",device.act.call_args.kwargs)
+        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"full-ocr-reacquired":1})
+
+    def test_exact_alternate_guard_dispatches_only_observed_phase(self):
+        from pocket_dive import Frame,IOSTestDevice,InputFrameChanged,GestureDeliveryUnknown
+        from unittest.mock import Mock
+        import time
+        a=Frame(200,400,bytes(200*400*3));data=bytearray(a.rgb);data[1000]=255
+        b=Frame(200,400,bytes(data));data[2000]=255
+        novel=Frame(200,400,bytes(data))
+        tap={"action":"tap","x":400,"y":600}
+        for snap,expected in ((a,True),(b,True),(novel,False)):
+            with self.subTest(expected=expected):
+                d=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+                d.request=Mock(side_effect=[{"x":0,"y":0,"width":200,"height":400},None])
+                d.screenshot=Mock(return_value=snap)
+                if expected:
+                    self.assertEqual(d.act(a,tap,deadline=time.monotonic()+20,alternate_frame=b),snap==b)
+                else:
+                    with self.assertRaises(InputFrameChanged):
+                        d.act(a,tap,deadline=time.monotonic()+20,alternate_frame=b)
+                self.assertEqual(sum(c.args[0]=="/actions" for c in d.request.call_args_list),int(expected))
+        d=IOSTestDevice("http://127.0.0.1:4723","test","org.other.fixture")
+        d.request=Mock()
+        with self.assertRaises(ValueError): d.act(a,tap,alternate_frame=b)
+        d.request.assert_not_called()
+        d=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+        d.request=Mock(side_effect=[{"x":0,"y":0,"width":200,"height":400},TimeoutError()])
+        d.screenshot=Mock(return_value=b)
+        with self.assertRaises(GestureDeliveryUnknown):
+            d.act(a,tap,deadline=time.monotonic()+20,alternate_frame=b)
+        self.assertEqual(sum(c.args[0]=="/actions" for c in d.request.call_args_list),1)
 
     def test_reads_retry_but_semantic_or_unknown_error_does_not(self):
         from types import SimpleNamespace

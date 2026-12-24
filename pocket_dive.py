@@ -348,10 +348,18 @@ class IOSTestDevice:
         self.assert_foreground()
         return frame
 
-    def act(self, frame, action, *, deadline=None, allow_swipe=False):
+    def act(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None):
         validate_action(action)
         if action["action"] != "tap" and not (allow_swipe and action["action"]=="swipe"):
             raise ValueError("iOS prototype accepts only a reviewed single tap")
+        if alternate_frame is not None:
+            # Only the explicit, local-only native-form controller can
+            # supply a second independently observed caret state. Both are
+            # lossless full-frame references, never a mask or tolerance.
+            if (self.bundle!="com.example.pocketdive.iosfixture" or action["action"]!="tap"
+                or not isinstance(alternate_frame,Frame)
+                or (alternate_frame.width,alternate_frame.height)!=(frame.width,frame.height)):
+                raise ValueError("alternate frame is restricted to a matching text fixture tap")
         rect=self.request("/window/rect")
         if not isinstance(rect,dict):
             raise ValueError("invalid iOS window geometry")
@@ -362,7 +370,8 @@ class IOSTestDevice:
             raise RuntimeError("iOS screenshot and full-screen portrait geometry disagree; nothing applied")
         # screenshot() checks foreground both before and after capture.
         # The exact RGB recheck is the final freshness guard, not a cached frame.
-        if self.screenshot() != frame:
+        fresh_frame=self.screenshot()
+        if fresh_frame != frame and (alternate_frame is None or fresh_frame != alternate_frame):
             raise InputFrameChanged("iOS screen changed immediately before input; nothing applied")
         if deadline is not None and time.monotonic()>=deadline:
             raise RuntimeError("task deadline reached before input")
@@ -383,6 +392,8 @@ class IOSTestDevice:
                 "parameters":{"pointerType":"touch"},"actions":moves}]},timeout=self.input_timeout)
         except (TimeoutError,OSError) as error:
             raise GestureDeliveryUnknown("iOS input did not return reliably; it will not be resent") from error
+        if alternate_frame is not None:
+            return fresh_frame==alternate_frame and fresh_frame!=frame
 
 
 class Android:

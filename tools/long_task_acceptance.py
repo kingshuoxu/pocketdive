@@ -622,6 +622,8 @@ def text_agent_acceptance(args,sid):
                        success=outcome and clean and report.get("model_calls")==report.get("vision_calls")==0
                          and report.get("capture")=="video" and report.get("input_dispatches")==case["inputs"]
                          and report.get("save_dispatches")==case["writes"] and writes==case["writes"]
+                         and report.get("input_attempts")==case["inputs"] and report.get("save_attempts")==case["writes"]
+                         and report.get("steps")==2*case["inputs"]+case["writes"]
                          and focuses==case["inputs"] and values==case["expected"])
         except (RuntimeError,ValueError,OSError,KeyError,IndexError,subprocess.SubprocessError):
             row["error"]="text-agent-harness-unverified"
