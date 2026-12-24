@@ -343,19 +343,63 @@ class AgentTest(unittest.TestCase):
         from tools.long_task_acceptance import launch_ios, BUNDLE
         from unittest.mock import Mock
         case={"pages":[{"title":"Setting","options":["yes","no"],"correct":"yes"}]}
-        transport=Mock(side_effect=[False,None,{"bundleId":BUNDLE}])
+        transport=Mock(side_effect=[False,1,None,{"bundleId":BUNDLE}])
         with patch("tools.long_task_acceptance.request",transport), \
              patch("tools.long_task_acceptance.verify_ios",return_value=(0,0,False)) as receipt:
             launch_ios("test",case,"fresh",restart=True)
         calls=[entry.args[1] for entry in transport.call_args_list]
         self.assertEqual([call["script"] for call in calls],
-                         ["mobile: terminateApp","mobile: launchApp","mobile: activeAppInfo"])
-        self.assertEqual(calls[1]["args"][0]["arguments"][-2:],["--receipt","fresh"])
+                         ["mobile: terminateApp","mobile: queryAppState","mobile: launchApp","mobile: activeAppInfo"])
+        self.assertEqual(calls[2]["args"][0]["arguments"][-2:],["--receipt","fresh"])
         receipt.assert_called_once_with("test","fresh")
         with patch("tools.long_task_acceptance.request",side_effect=[None,{"bundleId":BUNDLE}]), \
              patch("tools.long_task_acceptance.verify_ios",return_value=(1,0,False)):
             with self.assertRaisesRegex(RuntimeError,"receipt"):
                 launch_ios("test",case,"fresh")
+
+    def test_fixture_launch_timeout_recovers_only_from_confirmed_stopped_state(self):
+        from tools.long_task_acceptance import launch_ios,BUNDLE
+        from unittest.mock import Mock
+        case={"pages":[{"title":"Setting","options":["yes","no"],"correct":"yes"}]}
+        timeout=RuntimeError('Appium reported HTTP 400: Error Domain=XCTDaemonErrorDomain Code=5 "Timed out attempting to launch app."')
+        for background in (False,True):
+            replies=[timeout,3,None,1,1,None,{"bundleId":BUNDLE}] if background else [timeout,1,1,1,None,{"bundleId":BUNDLE}]
+            with self.subTest(background=background),patch("tools.long_task_acceptance.request",side_effect=replies) as req, \
+                 patch("tools.long_task_acceptance.verify_ios",return_value=(0,0,False)) as receipt, \
+                 patch("tools.long_task_acceptance.time.sleep"):
+                launch_ios("test",case,"new")
+                commands=[c.args[1]["script"] for c in req.call_args_list]
+                self.assertEqual(commands.count("mobile: launchApp"),2)
+                self.assertEqual(commands.count("mobile: terminateApp"),int(background))
+                self.assertEqual(commands[-1],"mobile: activeAppInfo")
+                receipt.assert_called_once_with("test","new")
+
+    def test_fixture_no_relaunch_if_already_verified_or_state_uncertain(self):
+        from tools.long_task_acceptance import launch_ios,BUNDLE
+        case={"pages":[{"title":"Setting","options":["yes","no"],"correct":"yes"}]}
+        timeout=RuntimeError('Appium reported HTTP 400: Error Domain=XCTDaemonErrorDomain Code=5 "Timed out attempting to launch app."')
+        for observed in ((0,0,False),(1,0,False),(-1,-1,False)):
+            with self.subTest(receipt=observed),patch("tools.long_task_acceptance.request",side_effect=[timeout,4,{"bundleId":BUNDLE}]) as req, \
+                 patch("tools.long_task_acceptance.verify_ios",return_value=observed):
+                if observed==(0,0,False): launch_ios("test",case,"new")
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"receipt"):
+                        launch_ios("test",case,"new")
+                self.assertEqual(sum(c.args[1]["script"]=="mobile: launchApp" for c in req.call_args_list),1)
+        for choices in ([timeout,0],[timeout,1,3],[timeout,1,1,4],[TimeoutError("transport")],[RuntimeError("invalid session")]):
+            with self.subTest(choices=choices),patch("tools.long_task_acceptance.request",side_effect=choices) as req, \
+                 patch("tools.long_task_acceptance.time.sleep"),self.assertRaises((RuntimeError,TimeoutError)):
+                launch_ios("test",case,"new")
+            self.assertEqual(sum(c.args[1]["script"]=="mobile: launchApp" for c in req.call_args_list),1)
+
+    def test_fixture_second_launch_timeout_never_replays_again(self):
+        from tools.long_task_acceptance import launch_ios
+        case={"pages":[{"title":"Setting","options":["yes","no"],"correct":"yes"}]}
+        timeout=RuntimeError('Appium reported HTTP 400: Error Domain=XCTDaemonErrorDomain Code=5 "Timed out attempting to launch app."')
+        with patch("tools.long_task_acceptance.request",side_effect=[timeout,1,1,1,timeout]) as req, \
+             patch("tools.long_task_acceptance.time.sleep"),self.assertRaises(RuntimeError):
+            launch_ios("test",case,"new")
+        self.assertEqual(sum(c.args[1]["script"]=="mobile: launchApp" for c in req.call_args_list),2)
 
     def test_ios_wda_compilation_and_launch_are_separate_on_same_simulator(self):
         from tools.long_task_acceptance import wda_project, prebuild_wda, connect_ios_wda

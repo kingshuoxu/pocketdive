@@ -196,22 +196,68 @@ def configure_ios_wda(sid):
 
 
 def launch_ios(sid,case,nonce,restart=False):
-    # Launch through the already-started XCUITest session rather than a
-    # separate simctl process (which can block before WDA is connected).
+    # Test harness ONLY: no autonomous input has started for this nonce.
+    # Launch through the connected XCUITest session, not a separate simctl.
     started=time.monotonic()
     print(json.dumps({"ios_startup":"fixture_launch_started"}),flush=True)
     route="/session/"+sid+"/execute/sync"
+    def app(script,timeout):
+        return request(route,{"script":"mobile: "+script,"args":[{"bundleId":BUNDLE}]},timeout=timeout)
+    def launch():
+        return request(route,{"script":"mobile: launchApp","args":[{"bundleId":BUNDLE,
+                       "arguments":["--pages",payload(case),"--receipt",nonce]}]},timeout=180)
+    def state():
+        value=app("queryAppState",30)
+        if type(value) is not int or value not in (1,2,3,4):
+            raise RuntimeError("fixture application state unverified")
+        return value
+    def verify_ready():
+        active=request(route,{"script":"mobile: activeAppInfo","args":[]},timeout=30)
+        if not isinstance(active,dict) or active.get("bundleId")!=BUNDLE:
+            raise RuntimeError("fresh fixture not in foreground")
+        # Fresh nonce/zero touches is a harness precondition, never planner input.
+        if verify_ios(sid,nonce)!=(0,0,False):
+            raise RuntimeError("fresh fixture receipt missing or already touched")
     if restart:
-        request(route,{"script":"mobile: terminateApp","args":[{"bundleId":BUNDLE}]},timeout=60)
-    request(route,{"script":"mobile: launchApp","args":[{"bundleId":BUNDLE,
-             "arguments":["--pages",payload(case),"--receipt",nonce]}]},timeout=180)
-    active=request(route,{"script":"mobile: activeAppInfo","args":[]},timeout=30)
-    if not isinstance(active,dict) or active.get("bundleId")!=BUNDLE:
-        raise RuntimeError("fresh fixture not in foreground")
-    # Fresh nonce/zero touches is a harness precondition, never planner input.
-    if verify_ios(sid,nonce)!=(0,0,False):
-        raise RuntimeError("fresh fixture receipt missing or already touched")
-    print(json.dumps({"ios_startup":"fixture_ready","seconds":round(time.monotonic()-started,2)}),flush=True)
+        app("terminateApp",60)
+        if state()!=1: raise RuntimeError("fixture did not stop before relaunch")
+    recovery="none"
+    try:
+        launch()
+    except RuntimeError as error:
+        # An explicit XCTest launch-timeout response is distinct from a
+        # transport timeout: with an unknown/outstanding command do NOT
+        # submit another launch. No gesture or persistence is retried.
+        if not (str(error).startswith("Appium reported HTTP 400:")
+                and "XCTDaemonErrorDomain" in str(error)
+                and "Timed out attempting to launch app" in str(error)):
+            raise
+        print(json.dumps({"ios_startup":"fixture_launch_timeout",
+                          "seconds":round(time.monotonic()-started,2)}),flush=True)
+        observed=state()
+        if observed==4:
+            # The app may have launched despite the XCTest error. Do not
+            # reset an observed foreground receipt or hide nonzero touches.
+            verify_ready()
+            recovery="verified-after-timeout"
+        else:
+            if observed in (2,3):
+                app("terminateApp",60)
+            # Confirm the disposable app really stopped before one new
+            # launch; a running/unknown app could ignore new arguments.
+            if state()!=1:
+                raise RuntimeError("fixture not stopped after launch timeout")
+            time.sleep(.3)
+            if state()!=1:
+                raise RuntimeError("fixture state changed before launch recovery")
+            recovery="one-confirmed-stopped-relaunch"
+            print(json.dumps({"ios_startup":"fixture_launch_recovery","mode":recovery}),flush=True)
+            launch()
+            verify_ready()
+    else:
+        verify_ready()
+    print(json.dumps({"ios_startup":"fixture_ready","seconds":round(time.monotonic()-started,2),
+                      "recovery":recovery}),flush=True)
 
 
 def verify_ios(sid,nonce):
