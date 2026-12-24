@@ -5,6 +5,7 @@ gesture response, unverified transition, unknown foreground, changed receipt,
 or changed screen is not a resumable checkpoint.
 """
 import subprocess
+import json
 import time
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from autonomous import (Android, IOSTestDevice, AndroidVideo, MjpegLatest, SafeS
                         compile_operator_goal, require_test_device, run_goal, fresh,
                         candidates, signature, codec_agrees)
 from cross_app import app_map, ExplicitPlanner, activate_prepared_app, native_receipt
+from pocket_dive import Frame
 
 
 class RestartableVideo:
@@ -50,12 +52,30 @@ class Checkpoint:
     native_labels: tuple
 
 
+def pixel_change_summary(before,after):
+    """Diagnostic geometry only. The result never authorizes a gesture."""
+    if not isinstance(before,Frame) or not isinstance(after,Frame):
+        return {"shape":"unknown"}
+    if (before.width,before.height)!=(after.width,after.height):
+        return {"shape":"changed","before":[before.width,before.height],"after":[after.width,after.height]}
+    stride=before.width*3
+    changed=[]
+    for y in range(before.height):
+        start=y*stride
+        if before.rgb[start:start+stride]!=after.rgb[start:start+stride]: changed.append(y)
+    return {"shape":"same","changed_rows":len(changed),
+            "first_row":changed[0] if changed else None,"last_row":changed[-1] if changed else None}
+
+
 class ForegroundRecovery:
     def __init__(self,device,other,lang,nonce,emit):
         self.device,self.other,self.lang,self.nonce,self.emit=device,other,lang,nonce,emit
         self.checkpoint=None
         self.attempts=self.recoveries=0
         self.verified_steps=0
+        self.settle_observations=0
+        self.settle_mismatches={"native_pixels":0,"codec":0}
+        self.last_pixel_change=None
 
     def record(self,step,native,video_items,native_items,deadline):
         # Called only after normal independent transition verification, never
@@ -91,10 +111,37 @@ class ForegroundRecovery:
         if native_receipt(self.device)!=cp.receipt:
             raise SafeStop("recovery receipt changed; no new gesture")
         source.open()
-        _,video=fresh(source)
-        native=self.device.screenshot()
-        if native!=cp.native or not codec_agrees(video,native):
-            raise SafeStop("recovery screen changed; no new gesture")
+        # Returning from the other app can expose transient compositor frames
+        # or old video pixels. Wait for exactly the OLD verified full native
+        # frame and independently corroborated fresh video; never rebase,
+        # ignore regions, mask pixels, or adopt a new reference. Only reads
+        # are repeated, and any changed receipt or foreground stops immediately.
+        settle_end=min(deadline,time.monotonic()+(45 if isinstance(self.device,IOSTestDevice) else 15))
+        for attempt in range(5):
+            if time.monotonic()>=settle_end:
+                raise SafeStop("recovery screen settling budget exhausted; no new gesture")
+            if attempt and native_receipt(self.device)!=cp.receipt:
+                raise SafeStop("recovery receipt changed while settling; no new gesture")
+            self.device.assert_foreground()
+            _,video=fresh(source)
+            native=self.device.screenshot()
+            self.settle_observations+=1
+            exact=native==cp.native
+            corroborated=codec_agrees(video,native)
+            if not exact:
+                self.settle_mismatches["native_pixels"]+=1
+                self.last_pixel_change=pixel_change_summary(cp.native,native)
+            if not corroborated: self.settle_mismatches["codec"]+=1
+            if time.monotonic()>=settle_end:
+                raise SafeStop("recovery screen settling budget exhausted; no new gesture")
+            if exact and corroborated:
+                break
+            self.emit(json.dumps({"foreground_recovery_settling":attempt+1,
+                                  "native_exact":exact,"codec_agrees":corroborated,
+                                  "pixel_change":self.last_pixel_change}))
+            time.sleep(.35)
+        else:
+            raise SafeStop("recovery screen settling budget exhausted; no new gesture")
         # New independent recognitions, not prior pixel/label cache or a
         # tolerance for changed text. Recheck receipt after the observations.
         if (signature(candidates(video,self.lang))!=cp.video_labels
@@ -144,5 +191,8 @@ def execute_recovery(args,emit=print):
             "verified_steps":controller.verified_steps if controller else 0,
             "recovery_attempts":controller.attempts if controller else 0,
             "recoveries":controller.recoveries if controller else 0,
+            "settle_observations":controller.settle_observations if controller else 0,
+            "settle_mismatches":controller.settle_mismatches if controller else {},
+            "last_pixel_change":controller.last_pixel_change if controller else None,
             "model_calls":0,"vision_calls":0,"capture":"video",
             "seconds":round(time.monotonic()-started,2)}

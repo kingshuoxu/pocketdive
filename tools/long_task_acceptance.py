@@ -898,6 +898,8 @@ def foreground_recovery_acceptance(args,sid):
                      if case["completed"] else report.get("completed") is False and bool(report.get("reason")))
             row.update(completed=report.get("completed"),reason=report.get("reason"),injections=injections,
                        proposals=proposals,recoveries=report.get("recoveries"),attempts=report.get("recovery_attempts"),
+                       settle_observations=report.get("settle_observations"),
+                       settle_mismatches=report.get("settle_mismatches"),last_pixel_change=report.get("last_pixel_change"),
                        verified_steps=report.get("verified_steps"),reopened=values,native_counts=actual,
                        other_reopened=retained,other_counts=other_count,agent_seconds=report.get("seconds"),
                        success=outcome and injections==case["interrupt_after"]

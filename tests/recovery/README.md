@@ -9,6 +9,9 @@ screen, and both independent recognized label multisets. Recovery closes
 the old capture, verifies that the original app is still backgrounded,
 activates it once, then requires a fresh capture and the same receipt,
 pixels and independently recognized labels before making another decision.
+A bounded read-only settling window handles transient frames after activation,
+but the reference remains unchanged. Persistent mismatches stop; only counts
+and changed-row geometry are reported for diagnostics.
 
 Unknown activation or gesture delivery, changed screen or receipt, unknown
 foreground, fresh task already modified, and a second interruption fail

@@ -36,6 +36,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_resume_fresh_sources_receipt_and_once_only_budget(self):
         c=self.controller();source=Mock()
+        c.device.assert_foreground.side_effect=[RuntimeError("other foreground"),None,RuntimeError("other foreground")]
         with patch("recovery.activate_prepared_app") as activate,patch("recovery.native_receipt",return_value=(NONCE,1,0)) as receipt, \
              patch("recovery.fresh",return_value=(1,"video")),patch("recovery.codec_agrees",return_value=True), \
              patch("recovery.candidates",return_value=LABELS) as recognize:
@@ -53,15 +54,57 @@ class RecoveryTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 c=self.controller(kind!="no-checkpoint");source=Mock()
                 if kind=="unknown-app": c.other.assert_foreground.side_effect=RuntimeError("unknown foreground")
-                if kind=="changed-screen": c.device.screenshot.return_value="new"
+                if kind=="changed-screen":
+                    c.device.screenshot.return_value="new"
+                    c.device.assert_foreground.side_effect=[RuntimeError("other foreground")]+[None]*5
                 receipt=("b"*32,1,0) if kind=="changed-receipt" else (NONCE,1,0)
                 with patch("recovery.activate_prepared_app",side_effect=TimeoutError() if kind=="unknown-activation" else None) as activate, \
                      patch("recovery.native_receipt",return_value=receipt),patch("recovery.fresh",return_value=(1,"video")), \
-                     patch("recovery.codec_agrees",return_value=True),self.assertRaises((SafeStop,RuntimeError,TimeoutError)):
+                     patch("recovery.codec_agrees",return_value=True),patch("recovery.time.sleep"),self.assertRaises((SafeStop,RuntimeError,TimeoutError)):
                     c.before_observe(source,time.monotonic()+30)
                 self.assertEqual(activate.call_count,int(kind not in ("no-checkpoint","unknown-app")))
                 self.assertEqual(c.recoveries,0)
                 self.assertEqual(source.open.call_count,int(kind=="changed-screen"))
+
+    def test_read_only_settling_waits_for_original_frame_and_codec(self):
+        c=self.controller();source=Mock()
+        c.device.assert_foreground.side_effect=[RuntimeError("other foreground")]+[None]*3
+        c.device.screenshot.side_effect=["new","still","still","still"]
+        with patch("recovery.activate_prepared_app") as activate,patch("recovery.native_receipt",return_value=(NONCE,1,0)) as receipt, \
+             patch("recovery.fresh",side_effect=[(1,"video1"),(2,"video2"),(3,"video3")]), \
+             patch("recovery.codec_agrees",side_effect=[True,False,True]),patch("recovery.candidates",return_value=LABELS) as recognize, \
+             patch("recovery.time.sleep"):
+            self.assertTrue(c.before_observe(source,time.monotonic()+30))
+        activate.assert_called_once();source.open.assert_called_once()
+        self.assertEqual(c.settle_observations,3)
+        self.assertEqual(c.settle_mismatches,{"native_pixels":1,"codec":1})
+        self.assertEqual(recognize.call_count,2)
+        self.assertEqual(receipt.call_count,4)
+        self.assertEqual(c.checkpoint.native,"still")
+
+    def test_read_only_settling_never_adopts_new_reference_or_changed_receipt(self):
+        for changed_receipt in (False,True):
+            c=self.controller();source=Mock()
+            c.device.assert_foreground.side_effect=[RuntimeError("other foreground")]+[None]*5
+            c.device.screenshot.return_value="new-reference"
+            receipts=[(NONCE,1,0),("b"*32,1,0)] if changed_receipt else [(NONCE,1,0)]*5
+            with patch("recovery.activate_prepared_app") as activate,patch("recovery.native_receipt",side_effect=receipts), \
+                 patch("recovery.fresh",return_value=(1,"video")),patch("recovery.codec_agrees",return_value=True), \
+                 patch("recovery.candidates",side_effect=AssertionError("unverified frame OCR")),patch("recovery.time.sleep"), \
+                 self.assertRaisesRegex(SafeStop,"receipt changed" if changed_receipt else "settling budget"):
+                c.before_observe(source,time.monotonic()+30)
+            activate.assert_called_once()
+            self.assertEqual(c.settle_observations,1 if changed_receipt else 5)
+            self.assertEqual(c.recoveries,0)
+            self.assertEqual(c.checkpoint.native,"still")
+
+    def test_changed_row_diagnostic_is_not_a_pixel_tolerance(self):
+        from pocket_dive import Frame
+        from recovery import pixel_change_summary
+        a=Frame(4,3,bytes(36))
+        b=Frame(4,3,bytes(12)+bytes([255])+bytes(23))
+        self.assertNotEqual(a,b)
+        self.assertEqual(pixel_change_summary(a,b),{"shape":"same","changed_rows":1,"first_row":1,"last_row":1})
 
     def test_record_requires_exact_receipt_and_full_frame_at_verified_boundary(self):
         c=self.controller(False);c.device.screenshot.return_value="still"
