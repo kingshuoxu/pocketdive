@@ -79,11 +79,93 @@ def parse_decision(raw, items):
     return action, matched[0]
 
 
+# Deliberately narrow, total-consumption grammar for explicit setting assignments.
+# No vocabulary from an app, fixture, or model is used. Free-form goals that
+# cannot be independently covered must stop before the first gesture.
+_TERMINAL = r"(?:finish|end|stop)\s+(?:on|at|when you see)\s+(.+)|(?:最后)?(?:停在|结束于)(.+)"
+_PREFIX = (
+    r"i want the following preferences:\s*",
+    r"customize the workspace with\s+",
+    r"for this workspace,\s*",
+    r"configure this workspace\.\s*",
+)
+_RESERVED = re.compile(
+    r"\b(?:and|or|not|never|except|unless|if|when|after|before|then|while|"
+    r"finish|end|stop|set|use|choose|make|to|for|as|open|click|tap|send|delete)\b"
+    r"|(?:不要|不能|或者|或是|并且|然后|如果|除非|否则|之前|之后|最后|停在|设为|设置为|打开|点击)", re.I)
+
+
+def _literal_label(value):
+    value=label_key(value.strip())
+    if (not 0<len(value)<=120 or _RESERVED.search(value)
+        or not re.fullmatch(r"[\w\-]+(?: [\w\-]+){0,5}",value)):
+        raise SafeStop("unsupported or ambiguous literal label")
+    return value
+
+
+def compile_operator_goal(goal):
+    """Return (explicit assignments, explicit terminal), or refuse the whole goal.
+
+    A supported clause is a literal subject/value relation, not an inference
+    about the user's intent. All non-delimiter text must be consumed. In
+    particular, an unknown clause cannot be ignored as 'navigation'.
+    """
+    if not isinstance(goal,str) or not 0<len(goal)<=2500:
+        raise SafeStop("invalid operator goal")
+    body=label_key(goal)
+    for pattern in _PREFIX:
+        body=re.sub(r"^"+pattern,"",body,count=1)
+    # Keep delimiter processing separate from labels; no arbitrary substring
+    # search. Normalize full-width punctuation through label_key/NFKC.
+    clauses=re.split(r"[,;。.!?、]+",body.rstrip(" .!?。"))
+    criteria={}
+    terminal=None
+    for index,clause in enumerate(clauses):
+        clause=clause.strip()
+        if not clause:
+            raise SafeStop("empty goal clause")
+        end=re.fullmatch(_TERMINAL,re.sub(r"^then\s+","",clause,count=1))
+        if end:
+            if index!=len(clauses)-1 or terminal is not None:
+                raise SafeStop("completion label must be final")
+            terminal=_literal_label(end.group(1) or end.group(2))
+            continue
+        pair=None
+        for pattern,reverse in (
+            (r"(?:set\s+)?(.+?)\s*=\s*(.+)",False),
+            (r"(?:set\s+)?(.+?)\s+to\s+(.+)",False),
+            (r"(?:use\s+|choose\s+)?(.+?)\s+(?:for|as(?: the)?)\s+(.+)",True),
+            (r"make\s+(\S+)\s+(\S+)",False),
+            (r"(?:将|把)?(.+?)(?:设置为|设为)(.+)",False),
+        ):
+            match=re.fullmatch(pattern,clause)
+            if match:
+                pair=match.groups()[::-1] if reverse else match.groups()
+                break
+        if pair is None:
+            raise SafeStop("unsupported goal clause; explicit assignment required")
+        subject,value=map(_literal_label,pair)
+        if subject==value or subject in criteria or len(criteria)>=50:
+            raise SafeStop("duplicate, contradictory or invalid goal assignment")
+        criteria[subject]=value
+    if not criteria and terminal is None:
+        raise SafeStop("no independently verifiable goal")
+    # The controller requires setting labels and the final label to represent
+    # different states; do not accept a terminal that is itself a target.
+    if terminal and (terminal in criteria or terminal in criteria.values()):
+        raise SafeStop("completion label overlaps a setting assignment")
+    return criteria,terminal
+
+
 def terminal_label(goal, explicit=None):
     if explicit:
         return label_key(explicit)
-    # The terminal predicate comes from the operator, never the model or the app.
+    # Keep generic (non-contract) test planners compatible with the previous
+    # explicit terminal-label interface. Contract planners additionally check
+    # the entire goal before executing, including its terminal.
     match=re.search(r"(?:finish|end|stop)\s+(?:on|at|when you see)\s+([^.!?;]+)[.!?]?\s*$",goal,re.I)
+    if not match:
+        match=re.search(r"(?:最后)?(?:停在|结束于)([^。！？；]+)[。！？]?\s*$",goal)
     if not match:
         raise SafeStop("explicit completion label not requested")
     result=label_key(match.group(1).strip(' \'"“”'))
@@ -93,36 +175,36 @@ def terminal_label(goal, explicit=None):
 
 
 def validate_contract(raw,goal):
+    expected,_=compile_operator_goal(goal)
     if not isinstance(raw,dict) or set(raw)!={"criteria"} or not isinstance(raw["criteria"],list):
         raise SafeStop("invalid goal contract")
     if len(raw["criteria"])>50:
         raise SafeStop("too many goal criteria")
-    normalized=label_key(goal)
     criteria={}
     for item in raw["criteria"]:
         if (not isinstance(item,dict) or set(item)!={"subject","value"} or
             any(not isinstance(v,str) or not 0<len(v)<=120 for v in item.values())):
             raise SafeStop("invalid criterion")
         subject,value=map(label_key,(item["subject"],item["value"]))
-        # No unstated values or subjects: a model cannot grant itself authority.
-        if (not subject or not value or subject not in normalized or value not in normalized
-            or subject in criteria or subject==value):
+        if subject in criteria:
+            raise SafeStop("duplicate criterion")
+        if subject not in expected or expected[subject]!=value:
+            if expected.get(value)==subject:
+                raise SafeStop("criterion reverses an explicit operator assignment")
             raise SafeStop("criterion not grounded in the operator goal")
-        def relation(a,b):
-            a,b=re.escape(a),re.escape(b)
-            return re.search(r"(?:^|[^\w])(?:"+a+r"\s*(?:=|to|为|是)\s*"+b+
-                             r"|"+b+r"\s+(?:for|as(?: the)?)\s+"+a+r")(?:$|[^\w])",normalized)
-        if relation(value,subject) and not relation(subject,value):
-            raise SafeStop("criterion reverses an explicit operator assignment")
         criteria[subject]=value
+    if criteria!=expected:
+        raise SafeStop("goal contract omits requested assignments")
     return criteria
 
 
 class LocalPlanner:
     """Local, fixed DeepSeek or user-selected HTTPS Chat Completions planner."""
     def __init__(self, url, model, vision_model=None, provider="local", max_calls=35,
-                 allow_remote_vision=False, json_mode="json-object", key_env=None):
+                 allow_remote_vision=False, json_mode="json-object", key_env=None, require_model_plan=False):
         self.provider=provider
+        self.require_model_plan=require_model_plan
+        self.plan_source="model-validated" if require_model_plan else "explicit-compiler"
         self.model=model
         self.vision_model=vision_model
         self.max_calls=min(max_calls,12) if provider!="local" else max_calls
@@ -201,14 +283,23 @@ class LocalPlanner:
         return json.loads(parsed["choices"][0]["message"]["content"])
 
     def prepare(self,goal):
-        raw=self._call(
+        # The deterministic compiler handles complete explicit assignments
+        # without model latency. A model remains available for navigation;
+        # it cannot silently redefine the independently compiled goal.
+        self.criteria,_=compile_operator_goal(goal)
+        if self.require_model_plan:
+            self.criteria=validate_contract(self.propose_contract(goal),goal)
+        self.completed.clear()
+
+    def propose_contract(self,goal):
+        """Diagnostic model proposal; never executes or changes active criteria."""
+        return self._call(
             "Extract ALL explicitly requested setting assignments from the operator goal as unordered criteria. "
             "Do not produce a route, invent values, or include terminal navigation. Use exact phrases from "
             "the user's text, not synonyms. Return JSON only: "
             '{"criteria":[{"subject":"setting name","value":"requested setting value"}]} '
             'or {"criteria":[]} if no setting assignments were requested.',
             json.dumps({"operator_goal":goal},ensure_ascii=False),output=1600)
-        self.criteria=validate_contract(raw,goal)
 
     def pick_criterion(self,items):
         texts={c.text for c in items}
@@ -272,6 +363,7 @@ class ContractPlanner:
         if self.packet["goal_sha256"]!=hashlib.sha256(goal.encode()).hexdigest():
             raise SafeStop("precompiled contract belongs to a different goal")
         self.criteria=validate_contract({"criteria":self.packet["criteria"]},goal)
+        self.completed.clear()
 
     pick_criterion=LocalPlanner.pick_criterion
     mark_verified=LocalPlanner.mark_verified
@@ -472,7 +564,17 @@ def is_ocr_timeout(error):
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
              authorize=False):
     end = time.monotonic()+seconds
-    wanted=terminal_label(goal,done_label) if authorize else None
+    if isinstance(planner,(LocalPlanner,ContractPlanner)):
+        criteria,declared=compile_operator_goal(goal)
+        if done_label and declared is not None and declared!=label_key(done_label):
+            raise SafeStop("completion override conflicts with operator goal")
+        wanted=(declared or (label_key(done_label) if done_label else None)) if authorize else None
+        if authorize and not wanted:
+            raise SafeStop("explicit completion label not requested")
+        if wanted and (wanted in criteria or wanted in criteria.values()):
+            raise SafeStop("completion label overlaps a setting assignment")
+    else:
+        wanted=terminal_label(goal,done_label) if authorize else None
     if hasattr(planner,"prepare"):
         planner.prepare(goal)
     history=[]
@@ -706,6 +808,7 @@ def main():
     p.add_argument("--goal",required=True)
     p.add_argument("--done-label")
     p.add_argument("--planner-model")
+    p.add_argument("--require-model-plan",action="store_true",help="require model extraction to exactly match the independent explicit goal compiler")
     p.add_argument("--goal-contract",type=Path,help="validated unordered goal contract; completely offline execution")
     p.add_argument("--provider",choices=["local","deepseek","openai-compatible"],default="local")
     p.add_argument("--json-mode",choices=["json-object","prompt-only"],default="json-object")
@@ -723,7 +826,7 @@ def main():
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
     if args.goal_contract:
-        if args.planner_model or args.provider!="local" or args.vision_model or args.allow_remote_vision or args.api_key_env:
+        if args.planner_model or args.provider!="local" or args.vision_model or args.allow_remote_vision or args.api_key_env or args.require_model_plan:
             p.error("precompiled contract is offline; do not specify a model or credential options")
         # Neither input capture tools nor test-device commands inherit credentials in this mode.
         os.environ.pop("POCKETDIVE_MODEL_API_KEY",None)
@@ -733,7 +836,7 @@ def main():
         if not args.planner_model:
             p.error("specify --planner-model or --goal-contract")
         planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
-                             args.allow_remote_vision,args.json_mode,args.api_key_env)
+                             args.allow_remote_vision,args.json_mode,args.api_key_env,args.require_model_plan)
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()
@@ -746,7 +849,7 @@ def main():
             print(json.dumps({"ios_profile":device.timing_report()}),flush=True)
         print(json.dumps({**result,"seconds":round(time.monotonic()-start,2),
                           "model_calls":planner.calls,"vision_calls":planner.vision_calls,"usage":planner.usage,
-                          "plan_source":"precompiled" if args.goal_contract else "model","capture":args.capture,"segment_restarts":getattr(source,"restarts",0)},ensure_ascii=False),flush=True)
+                          "plan_source":"precompiled" if args.goal_contract else planner.plan_source,"capture":args.capture,"segment_restarts":getattr(source,"restarts",0)},ensure_ascii=False),flush=True)
         if args.authorize_sandbox and not result.get("completed"):
             return 1
         return 0

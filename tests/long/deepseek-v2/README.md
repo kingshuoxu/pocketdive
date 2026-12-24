@@ -148,3 +148,11 @@ hits, one-pixel video and native changes, duplicate-label refusal, and
 independent terminal verification. Final acceptance remains the unchanged
 frozen simulator contracts. Do not infer the real-world benefit from
 the loopback test alone.
+
+## Goal coverage regression
+
+The next revision independently compiles every explicit assignment before
+input and rejects missing or extra criteria in these unchanged contracts.
+The earlier timing and click-receipt results remain transition evidence,
+not proof of persisted setting state. This rerun verifies coverage checks
+do not regress the same frozen mobile executor tasks.

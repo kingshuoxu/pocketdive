@@ -140,7 +140,7 @@ class AgentTest(unittest.TestCase):
         from autonomous import LocalPlanner, validate_contract
         plan=validate_contract({"criteria":[{"subject":"Contrast","value":"Strong"},
                             {"subject":"Border","value":"Square"}]},
-                               "Strong contrast; square border; finish on SUMMARY.")
+                               "Strong for Contrast; Square for Border; finish on SUMMARY.")
         planner=LocalPlanner("http://127.0.0.1:8080/v1","test")
         planner.criteria=plan
         items=[Candidate(1,"border",400,100),Candidate(2,"round",400,400),
@@ -177,14 +177,14 @@ class AgentTest(unittest.TestCase):
         planner.opener.open.return_value.__enter__=Mock(return_value=io.BytesIO(
             json.dumps({"choices":[{"message":{"content":'{"criteria":[]}'}}]}).encode()))
         planner.opener.open.return_value.__exit__=Mock(return_value=False)
-        planner.prepare("Finish at summary")
+        planner.propose_contract("Finish at summary")
         req=planner.opener.open.call_args.args[0]
         self.assertEqual(req.full_url,"https://api.deepseek.com/chat/completions")
         self.assertEqual(req.headers["Authorization"],"Bearer synthetic-unit-token")
         self.assertIsInstance(json.loads(req.data)["messages"][1]["content"],str)
         self.assertNotIn(b"synthetic-unit-token",req.data)
         with self.assertRaisesRegex(SafeStop,"budget"):
-            planner.prepare("Finish at summary")
+            planner.propose_contract("Finish at summary")
 
     def test_reversed_operator_assignment_fails_closed(self):
         from autonomous import validate_contract
@@ -213,7 +213,7 @@ class AgentTest(unittest.TestCase):
         planner.opener.open.return_value.__enter__=Mock(return_value=io.BytesIO(
             json.dumps({"choices":[{"message":{"content":'{"criteria":[]}'}}]}).encode()))
         planner.opener.open.return_value.__exit__=Mock(return_value=False)
-        planner.prepare("Finish on summary")
+        planner.propose_contract("Finish on summary")
         req=planner.opener.open.call_args.args[0]
         self.assertEqual(req.full_url,"https://models.example/v1/chat/completions")
         self.assertEqual(req.headers["Authorization"],"Bearer dummy-unit-token")

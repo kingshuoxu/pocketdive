@@ -12,7 +12,7 @@ With a local OpenAI-compatible planner:
 
 ```sh
 python autonomous.py --serial emulator-5554 --package com.example.pocketdive \
-    --planner-model local-qwen --goal 'Set Theme to Solar and finish on SUMMARY' \
+    --planner-model local-qwen --goal 'Set Theme to Solar; finish on SUMMARY' \
     --authorize-sandbox
 ```
 
@@ -49,11 +49,44 @@ CI (upstream assets verified by SHA-256, not included in the repo).
 ## Goal-contract revision
 
 The first local-model holdout exposed premature completion and ineffective
-taps. The runtime now extracts unordered, user-grounded preference criteria
-once. Exact OCR matches of the currently visible criterion and its requested
-value do not need another planner call. Terminal success can only use the
-operator's explicit terminal predicate, and all extracted criteria must be
-verified. If the model proposes completion on an intermediate screen, stop.
+taps. Explicit setting assignments now go through an independent,
+total-consumption compiler before a gesture is possible. It recognizes
+literal relations such as `Theme = Dark`, `Set Theme to Dark`,
+`Dark for Theme`, or `将主题设为深色`, separated by commas or semicolons.
+Unknown clauses, contradictory assignments and ambiguous conjunctions stop
+the entire task rather than silently discarding part of the goal. This is
+a bounded grammar, not general natural-language understanding. An explicit
+terminal label remains required for execution.
+
+Exact OCR matches of the currently visible criterion and its requested value
+do not need a model call. The model is available for navigation when applicable.
+Use `--require-model-plan` to exercise model extraction itself; its unordered
+subject/value set must match the independent compiler exactly (no missing,
+extra, reversed or duplicate entries). There is no automatic retry or
+fallback that hides a wrong model proposal. Precompiled contracts are held to
+the same full coverage requirement.
+
+To evaluate planning without a simulator or API credential, start the
+pinned local model server and run `python tools/planner_benchmark.py`.
+Use `--compiler-only` to test just deterministic coverage. On a single cloud
+CPU run, the frozen 32-goal text corpus gave 15/15 supported exact sets and
+17/17 expected refusals for the compiler. Raw Qwen2.5-1.5B-Instruct Q4_K_M
+extraction matched 2/15 supported sets (median 0.71 s; no model timeouts).
+The model failures included omissions, reversals, malformed criteria and
+extra terminal-navigation criteria. These are planning-only numbers, not
+mobile E2E accuracy. Unsupported positive user goals are not counted as
+successful mobile tasks.
+
+The existing frozen mobile suite checks selected options and terminal
+transitions through independent fixture receipts. It does not establish
+persisted writes, arbitrary navigation, cross-app handoffs or success of
+general natural-language tasks. For subsequent E2E acceptance, require both
+agent completion and independent final state, count false completion and
+unexpected side effects separately, and report unsupported tasks as explicit
+failures in a fixed positive-task denominator. Keep whole app/state families
+held out (settings/ambiguity, scrolling, text entry, cross-app handoff,
+interruption/recovery), and do not reveal expected routes or oracle data to
+the agent.
 
 DeepSeek is an optional explicit `--provider deepseek --planner-model
 deepseek-flash` mode. Read the credential from the private process environment
@@ -83,7 +116,7 @@ read -r -s -p 'API Key: ' POCKETDIVE_MODEL_API_KEY; echo
 export POCKETDIVE_MODEL_API_KEY
 python autonomous.py --serial emulator-5554 --package com.example.pocketdive \
     --provider openai-compatible --planner-url https://YOUR_PROVIDER/v1 \
-    --planner-model YOUR_TEXT_MODEL --goal 'Set Theme to Solar and finish on SUMMARY' \
+    --planner-model YOUR_TEXT_MODEL --goal 'Set Theme to Solar; finish on SUMMARY' \
     --authorize-sandbox
 unset POCKETDIVE_MODEL_API_KEY
 ```
@@ -125,7 +158,7 @@ To separate a private planner credential from a public/emulator executor, pass
 `--goal-contract path/to/contract.json` instead of a model. A version-1
 contract contains only `{"schema":1,"goal_sha256":"...","criteria":[{"subject":"...","value":"..."}]}`,
 with SHA-256 of the exact UTF-8 user goal. Criteria are unordered and grounded
-in the goal; route/coordinate fields or a mismatched goal are rejected. The
+in the goal and must cover every explicit assignment; route/coordinate fields or a mismatched goal are rejected. The
 executor will not contact a model and stops if OCR cannot uniquely resolve the
 current criterion. This is appropriate for portable bounded configuration
 plans, not arbitrary visual navigation. The private DeepSeek plan experiment

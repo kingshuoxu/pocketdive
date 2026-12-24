@@ -60,7 +60,7 @@ read -r -s -p 'API Key: ' POCKETDIVE_MODEL_API_KEY; echo
 export POCKETDIVE_MODEL_API_KEY
 python3 autonomous.py --serial emulator-5554 --package com.example.pocketdive \
   --provider openai-compatible --planner-url https://YOUR_PROVIDER/v1 \
-  --planner-model YOUR_TEXT_MODEL --goal 'Set Theme to Solar and finish on SUMMARY'
+  --planner-model YOUR_TEXT_MODEL --goal 'Set Theme to Solar; finish on SUMMARY'
 unset POCKETDIVE_MODEL_API_KEY
 ```
 
