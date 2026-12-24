@@ -715,7 +715,7 @@ def scroll_evidence(anchor,prior,prior_native,video,native):
 
 
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
-             authorize=False,require_final_values=False,allow_scroll=False):
+             authorize=False,require_final_values=False,allow_scroll=False,recovery=None):
     end = time.monotonic()+seconds
     if isinstance(planner,(LocalPlanner,ContractPlanner)):
         criteria,declared=compile_operator_goal(goal)
@@ -760,6 +760,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             raise SafeStop("OCR observation budget exhausted; no new gesture") from error
 
     while time.monotonic()<end and applied<=max_steps:
+        if recovery is not None and recovery.before_observe(source,end):
+            previous_video=previous_native=None
         if hasattr(source,"between_steps"):
             source.between_steps()
         device.assert_foreground()
@@ -979,6 +981,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if kind=="tap" and hasattr(planner,"mark_verified"):
                 planner.mark_verified(items,item)
             history.append({kind:item.text,"new_labels":[c.text for c in changed][:16]})
+            if recovery is not None:
+                recovery.record(applied,now,changed,native_items,end)
             emit(json.dumps({"verified_step":applied,kind:item.text,"new_labels":history[-1]["new_labels"],
                              "verification_seconds":round(time.monotonic()-verify_start,2),
                              "transition_evidence":evidence,
@@ -1035,6 +1039,7 @@ def main():
     p.add_argument("--seconds",type=int,default=420)
     p.add_argument("--capture",choices=["video","native"],default="video")
     p.add_argument("--authorize-sandbox",action="store_true")
+    p.add_argument("--allow-foreground-recovery",action="store_true",help="one verified-boundary recovery between prestarted simulator fixtures")
     p.add_argument("--allow-app-switch",action="store_true",help="local-only explicit two-app goals in the disposable simulator fixtures")
     p.add_argument("--allow-text",action="store_true",help="local-only explicit text goals in disposable native form fixture")
     p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
@@ -1043,6 +1048,18 @@ def main():
     if args.allow_scroll and args.transition_only: p.error("scroll requires strict final-state readback")
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
+    if args.allow_foreground_recovery:
+        if (args.allow_app_switch or args.allow_text or args.allow_scroll or args.transition_only or args.done_label
+                or args.goal_contract or args.planner_model or args.provider!="local" or args.vision_model
+                or args.allow_remote_vision or args.api_key_env or args.require_model_plan or args.capture!="video"):
+            p.error("foreground recovery is local-only explicit assignments with live video")
+        for name in ("POCKETDIVE_MODEL_API_KEY","POCKETDIVE_DEEPSEEK_KEY"):
+            os.environ.pop(name,None)
+        sys.modules.setdefault("autonomous",sys.modules[__name__])
+        from recovery import execute_recovery
+        report=execute_recovery(args,emit=lambda text:print(text,flush=True))
+        print(json.dumps(report,ensure_ascii=False),flush=True)
+        return int(not report["completed"])
     if args.allow_app_switch:
         if (args.allow_text or args.allow_scroll or args.transition_only or args.done_label
                 or args.goal_contract or args.planner_model or args.provider!="local" or args.vision_model

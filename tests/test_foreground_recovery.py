@@ -1,0 +1,138 @@
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import time
+import unittest
+from unittest.mock import Mock,patch
+
+from autonomous import Candidate, NativeSource, SafeStop, run_goal, compile_operator_goal
+from pocket_dive import GestureDeliveryUnknown
+from recovery import ForegroundRecovery, RestartableVideo, Checkpoint
+from tools.long_task_acceptance import RECOVERY_HASH
+from test_autonomous import FakePhone, FixturePlanner
+
+NONCE="a"*32
+LABELS=[Candidate(1,"layout",400,200),Candidate(2,"grid",400,400)]
+SIG=("grid","layout")
+
+
+class RecoveryTest(unittest.TestCase):
+    def test_frozen_holdout(self):
+        raw=(Path(__file__).parent/"recovery/holdout-v1.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),RECOVERY_HASH)
+        for row in json.loads(raw):
+            criteria,end=compile_operator_goal(row["goal"])
+            self.assertEqual(len(criteria),len(row["pages"]))
+            self.assertEqual(end,"summary")
+            self.assertLessEqual(row["recoveries"],1)
+
+    def controller(self,checkpoint=True):
+        device=SimpleNamespace(assert_foreground=Mock(side_effect=RuntimeError("wrong foreground")),screenshot=Mock(return_value="still"))
+        other=SimpleNamespace(assert_foreground=Mock())
+        c=ForegroundRecovery(device,other,"eng",NONCE,Mock())
+        if checkpoint: c.checkpoint=Checkpoint((NONCE,1,0),"still",SIG,SIG)
+        return c
+
+    def test_resume_fresh_sources_receipt_and_once_only_budget(self):
+        c=self.controller();source=Mock()
+        with patch("recovery.activate_prepared_app") as activate,patch("recovery.native_receipt",return_value=(NONCE,1,0)) as receipt, \
+             patch("recovery.fresh",return_value=(1,"video")),patch("recovery.codec_agrees",return_value=True), \
+             patch("recovery.candidates",return_value=LABELS) as recognize:
+            self.assertTrue(c.before_observe(source,time.monotonic()+30))
+            activate.assert_called_once();self.assertEqual(receipt.call_count,2)
+            self.assertEqual(recognize.call_count,2);source.open.assert_called_once()
+            self.assertEqual(c.recoveries,1)
+            with self.assertRaisesRegex(SafeStop,"budget exhausted"):
+                c.before_observe(source,time.monotonic()+30)
+            activate.assert_called_once()
+        self.assertEqual(c.attempts,1)
+
+    def test_no_recovery_from_unverified_boundary_unknown_foreground_or_changed_receipt(self):
+        for kind in ("no-checkpoint","unknown-app","changed-receipt","changed-screen","unknown-activation"):
+            with self.subTest(kind=kind):
+                c=self.controller(kind!="no-checkpoint");source=Mock()
+                if kind=="unknown-app": c.other.assert_foreground.side_effect=RuntimeError("unknown foreground")
+                if kind=="changed-screen": c.device.screenshot.return_value="new"
+                receipt=("b"*32,1,0) if kind=="changed-receipt" else (NONCE,1,0)
+                with patch("recovery.activate_prepared_app",side_effect=TimeoutError() if kind=="unknown-activation" else None) as activate, \
+                     patch("recovery.native_receipt",return_value=receipt),patch("recovery.fresh",return_value=(1,"video")), \
+                     patch("recovery.codec_agrees",return_value=True),self.assertRaises((SafeStop,RuntimeError,TimeoutError)):
+                    c.before_observe(source,time.monotonic()+30)
+                self.assertEqual(activate.call_count,int(kind not in ("no-checkpoint","unknown-app")))
+                self.assertEqual(c.recoveries,0)
+                self.assertEqual(source.open.call_count,int(kind=="changed-screen"))
+
+    def test_record_requires_exact_receipt_and_full_frame_at_verified_boundary(self):
+        c=self.controller(False);c.device.screenshot.return_value="still"
+        for receipt,still in (((NONCE,2,0),"still"),((NONCE,1,1),"still"),((NONCE,1,0),"different")):
+            with patch("recovery.native_receipt",return_value=receipt),self.assertRaises(SafeStop):
+                c.record(1,still,LABELS,LABELS,time.monotonic()+30)
+            self.assertIsNone(c.checkpoint)
+        with patch("recovery.native_receipt",return_value=(NONCE,1,0)):
+            c.record(1,"still",LABELS,LABELS,time.monotonic()+30)
+        self.assertEqual(c.checkpoint.receipt,(NONCE,1,0))
+
+    def test_uncertain_dispatch_never_records_checkpoint_or_resumes(self):
+        class Uncertain(FakePhone):
+            def act(self,frame,action):
+                self.taps.append(action)
+                raise GestureDeliveryUnknown("delivery unknown")
+        phone=Uncertain([[Candidate(1,"theme",400,200),Candidate(2,"dark",400,400)],[Candidate(1,"summary",400,200)]])
+        recovery=Mock()
+        recovery.before_observe.return_value=False
+        with patch("autonomous.candidates",side_effect=lambda frame,lang:phone.pages[frame]), \
+             patch("autonomous.codec_agrees",return_value=True),patch("autonomous.check_lossless_target"), \
+             self.assertRaises(GestureDeliveryUnknown):
+            run_goal(phone,NativeSource(phone),FixturePlanner(),"finish on SUMMARY","eng",5,30,
+                     authorize=True,recovery=recovery,emit=lambda _:None)
+        self.assertEqual(len(phone.taps),1);recovery.record.assert_not_called()
+        recovery.before_observe.assert_called_once()
+
+    def test_goal_loop_reacquires_after_verified_boundary_without_replaying(self):
+        pages=[
+            [Candidate(1,"one",400,200),Candidate(2,"choice one",400,400)],
+            [Candidate(1,"two",400,200),Candidate(2,"choice two",400,400)],
+            [Candidate(1,"three",400,200),Candidate(2,"choice three",400,400)],
+            [Candidate(1,"summary",400,200)]]
+        phone=FakePhone(pages)
+        active={"target":True}
+        def verify_target():
+            if not active["target"]: raise RuntimeError("other foreground")
+        phone.assert_foreground=verify_target
+        other=SimpleNamespace(assert_foreground=Mock())
+        controller=ForegroundRecovery(phone,other,"eng",NONCE,lambda _:None)
+        class TestSource(NativeSource):
+            def close(self): pass
+        source=RestartableVideo(lambda:TestSource(phone))
+        def emit(message):
+            if json.loads(message).get("verified_step")==1:
+                active["target"]=False
+        def restore(*_): active["target"]=True
+        def recognize(frame,lang): return pages[frame]
+        with patch("recovery.activate_prepared_app",side_effect=restore) as activate, \
+             patch("recovery.native_receipt",side_effect=lambda d:(NONCE,phone.stage,0)), \
+             patch("recovery.codec_agrees",side_effect=lambda a,b:a==b),patch("recovery.candidates",side_effect=recognize), \
+             patch("autonomous.candidates",side_effect=recognize),patch("autonomous.codec_agrees",side_effect=lambda a,b:a==b), \
+             patch("autonomous.check_lossless_target"):
+            # NativeSource is an artificial deterministic stream in this
+            # unit test only; real simulator acceptance uses live video.
+            result=run_goal(phone,source,FixturePlanner(),"finish on SUMMARY","eng",5,30,
+                            authorize=True,recovery=controller,emit=emit)
+        source.close()
+        self.assertTrue(result["completed"]);self.assertEqual(result["steps"],3)
+        self.assertEqual(len(phone.taps),3);self.assertEqual(controller.recoveries,1)
+        activate.assert_called_once()
+
+    def test_source_reset_discards_old_capture_and_closes_once(self):
+        first,second=Mock(),Mock()
+        first.seq=10;second.seq=0
+        source=RestartableVideo(Mock(side_effect=[first,second]))
+        self.assertEqual(source.seq,10)
+        source.close();source.open()
+        self.assertEqual(source.seq,0)
+        source.close();source.close()
+        first.close.assert_called_once();second.close.assert_called_once()
+
+
+if __name__=="__main__": unittest.main()

@@ -822,6 +822,100 @@ def cross_app_acceptance(args,sid):
     return all(row["success"] for row in rows)
 
 
+RECOVERY_HASH="96ceaf943f42b7c79cbde507c1e197bc3e50dd847e5ea4e34f33c15c8c0e7eb0"
+
+def foreground_recovery_acceptance(args,sid):
+    """Inject a real external foreground change at a *verified* step barrier.
+
+    The same execute_recovery entry point is used by the CLI. Its emit
+    callback is synchronous, permitting deterministic harness-side injection
+    independent of the controller's own recovery mechanism. No click route
+    or expected setting value is supplied to the controller.
+    """
+    from types import SimpleNamespace
+    from cross_app import app_map,activate_prepared_app
+    from recovery import execute_recovery
+    raw=(ROOT/"tests/recovery/holdout-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=RECOVERY_HASH: raise RuntimeError("recovery corpus changed")
+    ids=app_map(bool(args.serial))
+    rows=[]
+    buddy={"pages":[{"title":"Profile","options":["Personal","Shared"],"correct":"Shared","initial":"Personal"}]}
+    for case in json.loads(raw):
+        row={"case":case["id"],"success":False}
+        start=time.monotonic()
+        nonce,other_nonce=uuid.uuid4().hex,uuid.uuid4().hex
+        target=ids[case["app"]]
+        other=next(x for x in ids.values() if x!=target)
+        injections=[]
+        proposals=[]
+        try:
+            alternate=cross_fixture_launch(args,sid,other,buddy,other_nonce,"start")
+            _,receipt=cross_fixture_receipt(args,sid,alternate,other_nonce)
+            if receipt!=(0,0,False): raise RuntimeError("invalid interruption fixture")
+            device=cross_fixture_launch(args,sid,target,case,nonce,"start")
+            _,receipt=cross_fixture_receipt(args,sid,device,nonce)
+            if receipt!=(0,0,False): raise RuntimeError("invalid recovery fixture")
+            def inject(message):
+                event=json.loads(message)
+                if "proposal" in event: proposals.append(event["step"])
+                step=event.get("verified_step")
+                if step not in case["interrupt_after"]: return
+                if step in injections: raise RuntimeError("duplicate interruption barrier")
+                if case["interruption"]=="other":
+                    activate_prepared_app(device,alternate,time.monotonic()+120)
+                    alternate.assert_foreground()
+                else:
+                    if args.serial: adb(args,"shell","input","keyevent","KEYCODE_HOME")
+                    else: request("/session/"+sid+"/execute/sync",{"script":"mobile: pressButton","args":[{"name":"home"}]},timeout=30)
+                    # Independently identify the actual non-fixture foreground,
+                    # not just an exception from either adapter. Allow bounded
+                    # read-only observations while the home animation settles.
+                    foreign=None
+                    for _ in range(5):
+                        if args.serial:
+                            focus=adb(args,"shell","dumpsys","window","windows")
+                            found=re.findall(r"mCurrentFocus=Window\{[^{}\n]*?\bu\d+\s+([A-Za-z0-9_.]+)/",focus)
+                            active=found[0] if len(found)==1 else None
+                        else:
+                            info=request("/session/"+sid+"/execute/sync",{"script":"mobile: activeAppInfo","args":[]},timeout=30)
+                            active=info.get("bundleId") if isinstance(info,dict) else None
+                        if isinstance(active,str) and active and active not in ids.values():
+                            foreign=active
+                            break
+                        time.sleep(.3)
+                    if foreign is None: raise RuntimeError("home interruption not independently confirmed")
+                injections.append(step)
+            cli=SimpleNamespace(serial=args.serial,ios_session=sid,ios_appium=SERVER,mjpeg_port=9100,
+                                package=target,goal=case["goal"],lang="eng",authorize_sandbox=True,max_steps=10,seconds=420)
+            report=execute_recovery(cli,emit=inject)
+            # On incomplete tasks, reopening the actual data store will
+            # expose partial application rather than the requested values.
+            device=cross_fixture_launch(args,sid,target,case,nonce,"reopen")
+            values,actual=cross_fixture_receipt(args,sid,device,nonce)
+            alternate=cross_fixture_launch(args,sid,other,buddy,other_nonce,"reopen")
+            retained,other_count=cross_fixture_receipt(args,sid,alternate,other_nonce)
+            outcome=(report.get("completed") is case["completed"] and report.get("reason") is None
+                     if case["completed"] else report.get("completed") is False and bool(report.get("reason")))
+            row.update(completed=report.get("completed"),reason=report.get("reason"),injections=injections,
+                       proposals=proposals,recoveries=report.get("recoveries"),attempts=report.get("recovery_attempts"),
+                       verified_steps=report.get("verified_steps"),reopened=values,native_counts=actual,
+                       other_reopened=retained,other_counts=other_count,agent_seconds=report.get("seconds"),
+                       success=outcome and injections==case["interrupt_after"]
+                           and proposals==list(range(1,case["touches"]+1))
+                           and report.get("verified_steps")==case["touches"]
+                           and report.get("recoveries")==case["recoveries"]
+                           and report.get("recovery_attempts")==case["attempts"]
+                           and report.get("model_calls")==report.get("vision_calls")==0
+                           and values==case["expected"] and actual==(case["touches"],0,True)
+                           and retained=={"Profile":"Personal","Language":"English"} and other_count==(0,0,True))
+        except (RuntimeError,ValueError,OSError,KeyError,IndexError,subprocess.SubprocessError) as error:
+            row["error"]=str(error)[:240]
+        row["seconds"]=round(time.monotonic()-start,2)
+        rows.append(row)
+        print(json.dumps({"foreground_recovery_result":row}),flush=True)
+    return all(row["success"] for row in rows)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True)
@@ -896,7 +990,9 @@ def main():
             print(json.dumps({"text_agent_passed":agent_text_ok}),flush=True)
             cross_ok=cross_app_acceptance(args,sid)
             print(json.dumps({"cross_app_passed":cross_ok}),flush=True)
-            stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok and cross_ok
+            recovery_ok=foreground_recovery_acceptance(args,sid)
+            print(json.dumps({"foreground_recovery_passed":recovery_ok}),flush=True)
+            stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok and cross_ok and recovery_ok
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")

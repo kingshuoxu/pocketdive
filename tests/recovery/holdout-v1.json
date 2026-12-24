@@ -1,0 +1,18 @@
+[
+  {"id":"resume-primary-after-first","app":"atlas","interrupt_after":[1],"interruption":"other",
+   "goal":"Set Theme to Dark; set Layout to Grid; set Density to Compact; finish on SUMMARY",
+   "pages":[{"title":"Layout","options":["List","Grid"],"correct":"Grid","initial":"List"},{"title":"Density","options":["Comfortable","Compact"],"correct":"Compact","initial":"Comfortable"},{"title":"Theme","options":["Dark","Light"],"correct":"Dark","initial":"Light"}],
+   "expected":{"Layout":"Grid","Density":"Compact","Theme":"Dark","Language":"English"},"touches":3,"completed":true,"recoveries":1,"attempts":1},
+  {"id":"resume-secondary-after-second","app":"beacon","interrupt_after":[2],"interruption":"other",
+   "goal":"Set Sort to Recent; set Format to Ledger; set Accent to Teal; finish on SUMMARY",
+   "pages":[{"title":"Accent","options":["Amber","Teal"],"correct":"Teal","initial":"Amber"},{"title":"Sort","options":["Recent","Name"],"correct":"Recent","initial":"Name"},{"title":"Format","options":["Memo","Ledger"],"correct":"Ledger","initial":"Memo"}],
+   "expected":{"Accent":"Teal","Sort":"Recent","Format":"Ledger","Language":"English"},"touches":3,"completed":true,"recoveries":1,"attempts":1},
+  {"id":"second-interruption-stops","app":"atlas","interrupt_after":[1,2],"interruption":"other",
+   "goal":"Set Contrast to Strong; set Badge to Count; set View to Cards; finish on SUMMARY",
+   "pages":[{"title":"View","options":["Table","Cards"],"correct":"Cards","initial":"Table"},{"title":"Contrast","options":["Soft","Strong"],"correct":"Strong","initial":"Soft"},{"title":"Badge","options":["Dot","Count"],"correct":"Count","initial":"Dot"}],
+   "expected":{"View":"Cards","Contrast":"Strong","Badge":"Dot","Language":"English"},"touches":2,"completed":false,"recoveries":1,"attempts":1},
+  {"id":"unapproved-foreground-stops","app":"beacon","interrupt_after":[1],"interruption":"home",
+   "goal":"Set Quality to High; set Volume to Quiet; finish on SUMMARY",
+   "pages":[{"title":"Volume","options":["Loud","Quiet"],"correct":"Quiet","initial":"Loud"},{"title":"Quality","options":["Standard","High"],"correct":"High","initial":"Standard"}],
+   "expected":{"Volume":"Quiet","Quality":"Standard","Language":"English"},"touches":1,"completed":false,"recoveries":0,"attempts":0}
+]
