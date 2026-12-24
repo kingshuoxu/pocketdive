@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from urllib import request
 
 from locator import label_key, ocr_labels
@@ -383,6 +383,8 @@ class MjpegLatest:
     verification_seconds = 40
     def __init__(self, port, measure=None):
         self.measure = measure or (lambda phase,fn,*args:fn(*args))
+        self.port=port
+        self.restarts=0
         self.conn = HTTPConnection("127.0.0.1",port,timeout=8)
         self.cv = threading.Condition()
         self.seq = 0
@@ -405,6 +407,8 @@ class MjpegLatest:
                         self.cv.notify_all()
                     if self.stop.is_set():
                         break
+            if not self.stop.is_set():
+                raise EOFError("MJPEG stream ended")
         except Exception as error:
             with self.cv:
                 self.error = error
@@ -427,7 +431,26 @@ class MjpegLatest:
         return frame_from(io.BytesIO(ppm))
 
     def next(self,since,seconds):
-        seq,at,jpeg=self.measure("mjpeg_wait",self._wait,since,seconds)
+        deadline=time.monotonic()+seconds
+        try:
+            seq,at,jpeg=self.measure("mjpeg_wait",self._wait,since,seconds)
+        except SafeStop:
+            # A transport interruption is a read-only failure. At most
+            # one reconnect per task within the SAME observation deadline.
+            # Preserve sequence numbers; never return a buffered old frame.
+            if (self.restarts or self.stop.is_set() or
+                not isinstance(self.error,(OSError,EOFError,HTTPException)) or time.monotonic()>=deadline):
+                raise
+            self.thread.join(timeout=min(1,max(0,deadline-time.monotonic())))
+            if self.thread.is_alive() or time.monotonic()>=deadline: raise
+            with self.cv:
+                self.error=None; self.jpeg=None; self.at=0
+            self.restarts+=1
+            self.conn=HTTPConnection("127.0.0.1",self.port,timeout=8)
+            checkpoint=max(since,self.seq)
+            self.thread=threading.Thread(target=self._read,daemon=True)
+            self.thread.start()
+            seq,at,jpeg=self.measure("mjpeg_wait",self._wait,checkpoint,max(.1,deadline-time.monotonic()))
         return seq,at,self.measure("mjpeg_decode",self._decode,jpeg)
 
     def close(self):

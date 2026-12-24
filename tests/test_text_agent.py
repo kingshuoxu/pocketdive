@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from contextlib import redirect_stdout, redirect_stderr
 from dataclasses import replace
-from text_agent import Box, Field, Form, TextStop, compile_text_goal, execute_text, parse_form
+from text_agent import Box, Field, Form, TextStop, TextIO, caret_only_change, compile_text_goal, execute_text, parse_form
 from tools import long_task_acceptance as acceptance
 
 NONCE="a"*32
@@ -90,7 +90,8 @@ class TextAgentTest(unittest.TestCase):
             self.assertNotIn(literal.lower(),stdout.getvalue()+stderr.getvalue())
             self.assertEqual(network.call_count,0)
             self.assertEqual(r["completed"],fail is None)
-            self.assertEqual(r["input_dispatches"],1)
+            self.assertEqual(r["input_attempts"],1)
+            self.assertEqual(r["input_dispatches"],int(fail!="timeout"))
             self.assertEqual(r["save_dispatches"],int(fail is None))
             self.assertIn(("type","alias",literal),f.calls)
 
@@ -121,3 +122,77 @@ class TextAgentTest(unittest.TestCase):
         result=json.loads(output.getvalue())
         self.assertEqual(result["model_calls"],0)
         self.assertNotIn("UniquePrivateMarker98",output.getvalue())
+
+    def test_caret_only_rebase_keeps_all_other_pixels_exact(self):
+        from pocket_dive import Frame
+        w,h=200,400
+        orig=Frame(w,h,bytes(w*h*3))
+        def changed(x,y,width,height):
+            rgb=bytearray(orig.rgb)
+            for yy in range(y,y+height):
+                for xx in range(x,x+width): rgb[(yy*w+xx)*3]=255
+            return Frame(w,h,bytes(rgb))
+        focus=Box(100,100,900,400); target=Box(100,500,900,700)
+        caret=changed(50,80,1,15)
+        self.assertTrue(caret_only_change(orig,caret,focus,target))
+        for bad in (changed(50,220,1,10),changed(50,80,8,15),changed(50,80,1,40)):
+            self.assertFalse(caret_only_change(orig,bad,focus,target))
+        self.assertFalse(caret_only_change(orig,caret,focus,focus))
+        self.assertFalse(caret_only_change(orig,caret,None,target))
+
+    def test_ios_rebase_still_uses_exact_new_frame_guard_once(self):
+        from pocket_dive import Frame, InputFrameChanged
+        from types import SimpleNamespace
+        import time
+        w,h=200,400
+        before=Frame(w,h,bytes(w*h*3))
+        rgb=bytearray(before.rgb)
+        for y in range(65,80): rgb[(y*w+100)*3]=255
+        now=Frame(w,h,bytes(rgb))
+        form=replace(FakeIO({"alias":"Typed","other":"Keep"}).form,focus="alias")
+        calls=[]
+        def act(frame,action,**kwargs):
+            calls.append(frame)
+            if len(calls)==1: raise InputFrameChanged("not dispatched")
+            self.assertEqual(frame,now)
+        device=SimpleNamespace(act=act)
+        io=TextIO(device,None,"eng",time.monotonic()+20);io.ios=True
+        with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(now,now)), \
+             patch("text_agent.labels",side_effect=AssertionError("unnecessary OCR")):
+            io.click(form,before,"save")
+        self.assertEqual(len(calls),2)
+        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1})
+
+    def test_reads_retry_but_semantic_or_unknown_error_does_not(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import subprocess,time
+        io=TextIO(SimpleNamespace(),None,"eng",time.monotonic()+20)
+        action=Mock(side_effect=[subprocess.CalledProcessError(1,["secret-literal"]),"ok"])
+        with patch("text_agent.time.sleep"):
+            self.assertEqual(io.read(action),"ok")
+        self.assertEqual(action.call_count,2)
+        self.assertEqual(io.diagnostics,{"read-command-failed":1})
+        bad=Mock(side_effect=RuntimeError("foreground changed"))
+        with self.assertRaises(RuntimeError): io.read(bad)
+        self.assertEqual(bad.call_count,1)
+
+    def test_mjpeg_transport_reconnect_preserves_sequence_and_one_attempt(self):
+        from autonomous import MjpegLatest, SafeStop
+        from unittest.mock import Mock
+        import threading,time
+        source=MjpegLatest.__new__(MjpegLatest)
+        source.port=9100;source.restarts=0;source.seq=7;source.jpeg=b"old";source.at=0
+        source.cv=threading.Condition();source.stop=threading.Event()
+        source.error=TimeoutError("read stalled")
+        source.thread=Mock();source.thread.is_alive.return_value=False
+        source.measure=lambda name,fn,*args:fn(*args)
+        source._wait=Mock(side_effect=[SafeStop("no fresh MJPEG frame"),(8,time.monotonic(),b"new")])
+        source._decode=Mock(return_value="fresh")
+        with patch("autonomous.HTTPConnection"),patch("autonomous.threading.Thread"):
+            self.assertEqual(source.next(7,8)[2],"fresh")
+            self.assertEqual(source.restarts,1)
+            self.assertEqual(source._wait.call_args.args[0],7)
+            source.error=TimeoutError("again");source._wait.side_effect=SafeStop("no fresh MJPEG frame")
+            with self.assertRaises(SafeStop): source.next(8,8)
+            self.assertEqual(source.restarts,1)

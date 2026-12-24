@@ -563,7 +563,9 @@ def text_agent_acceptance(args,sid):
             row.update(agent_completed=report.get("completed"),reason=report.get("reason"),
                        model_calls=report.get("model_calls"),vision_calls=report.get("vision_calls"),
                        steps=report.get("steps"),inputs=report.get("input_dispatches"),
-                       saves=report.get("save_dispatches"),literal_free_cli=clean,
+                       saves=report.get("save_dispatches"),input_attempts=report.get("input_attempts"),
+                       save_attempts=report.get("save_attempts"),phase=report.get("phase"),
+                       read_diagnostics=report.get("read_diagnostics"),literal_free_cli=clean,
                        capture=report.get("capture"))
             outcome=(result.returncode==0 and report.get("completed") is True
                      if case["writes"] else result.returncode!=0 and report.get("completed") is False

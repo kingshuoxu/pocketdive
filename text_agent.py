@@ -156,15 +156,70 @@ def labels(frame,lang):
     return out
 
 
+def caret_only_change(previous,current,focused,target):
+    """Reuse OCR only across a thin, localized change INSIDE the focused
+    field and OUTSIDE the next control. The hardware guard still checks
+    the entire newly captured frame for exact equality before dispatch.
+    """
+    if previous==current: return True
+    if focused is None or (previous.width,previous.height)!=(current.width,current.height): return False
+    w,h=previous.width,previous.height
+    x1,y1,x2,y2=w,h,-1,-1
+    for y in range(h):
+        start=y*w*3; end=start+w*3
+        left,right=previous.rgb[start:end],current.rgb[start:end]
+        if left==right: continue
+        first=next(i for i,(a,b) in enumerate(zip(left,right)) if a!=b)//3
+        last=(len(left)-1-next(i for i,(a,b) in enumerate(zip(reversed(left),reversed(right))) if a!=b))//3
+        x1=min(x1,first); x2=max(x2,last); y1=min(y1,y); y2=max(y2,y)
+        if (x2-x1)*999>8*w or (y2-y1)*999>60*h: return False
+    if x2<0: return False
+    a,b,c,d=norm(x1,w),norm(y1,h),norm(x2,w),norm(y2,h)
+    return (focused.has(a,b) and focused.has(c,d)
+            and (c<target.x1 or a>target.x2 or d<target.y1 or b>target.y2))
+
+
+def read_error_kind(error):
+    if isinstance(error,subprocess.TimeoutExpired): return "read-timeout"
+    if isinstance(error,subprocess.CalledProcessError): return "read-command-failed"
+    if isinstance(error,ET.ParseError): return "read-xml-invalid"
+    if isinstance(error,TimeoutError): return "read-timeout"
+    if isinstance(error,OSError): return "read-transport"
+    # These fixed messages are emitted by the local frame adapters only.
+    if isinstance(error,RuntimeError) and str(error) in ("no fresh MJPEG frame","no fresh video frame","no fresh frame"):
+        return "read-stream-stalled"
+    return None
+
+
 class TextIO:
     def __init__(self,device,source,lang,end):
         self.device,self.source,self.lang,self.end=device,source,lang,end
         self.ios=isinstance(device,IOSTestDevice)
+        self.diagnostics={}
 
     def deadline(self):
         if time.monotonic()>=self.end: raise TextStop("text-deadline")
 
+    def note(self,kind):
+        self.diagnostics[kind]=self.diagnostics.get(kind,0)+1
+
+    def read(self,fn):
+        # Retry only known read-only transport/parse failures, not changed
+        # foreground, semantic form errors or ANY input operation.
+        for attempt in range(3):
+            self.deadline()
+            try: return fn()
+            except (RuntimeError,OSError,subprocess.SubprocessError,ET.ParseError) as error:
+                kind=read_error_kind(error)
+                if kind is None: raise
+                self.note(kind)
+                if attempt==2: raise TextStop("read-observation-exhausted") from None
+                time.sleep(.15)
+
     def native(self):
+        return self.read(self._native)
+
+    def _native(self):
         self.deadline()
         self.device.assert_foreground()
         if self.ios:
@@ -181,42 +236,68 @@ class TextIO:
         self.device.assert_foreground()
         return parse_form(xml,self.ios,width,height)
 
-    def observe(self):
-        # Bounded observation retries only, never replay an input.
+    def pair(self):
         for _ in range(3):
             self.deadline()
-            form=self.native()
+            self.device.assert_foreground()
             if hasattr(self.source,"between_steps"): self.source.between_steps()
-            _,at,frame=self.source.next(self.source.seq,15)
-            if frame is None or time.monotonic()-at>3: continue
+            _,at,frame=self.source.next(self.source.seq,min(15,max(.1,self.end-time.monotonic())))
+            if frame is None or time.monotonic()-at>3:
+                self.note("stale-video")
+                continue
             still=self.device.screenshot()
-            if not codec_agrees(frame,still): continue
-            v,n=labels(frame,self.lang),labels(still,self.lang)
-            return form,still,v,n
+            if not codec_agrees(frame,still):
+                self.note("codec-mismatch")
+                continue
+            return frame,still
         raise TextStop("fresh-form-not-corroborated")
 
+    def observe(self):
+        form=self.native()
+        frame,still=self.read(self.pair)
+        v,n=self.read(lambda:(labels(frame,self.lang),labels(still,self.lang)))
+        return form,still,v,n
+
     def click(self,form,still,key):
-        # Re-observation is permitted only before dispatch, for example
-        # when a keyboard cursor blinks. The independent form must remain
-        # exact; uncertain delivery is not eligible for this loop.
         initial=form
-        for _ in range(3):
+        reference=still
+        for _ in range(4):
             self.deadline()
             box=form.save if key=="save" else form.fields[key].control
-            if self.device.screenshot()==still:
-                x,y=box.center()
-                action={"action":"tap","x":x,"y":y}
-                try:
-                    if self.ios: self.device.act(still,action,deadline=self.end)
-                    else: self.device.act(still,action)
+            x,y=box.center()
+            action={"action":"tap","x":x,"y":y}
+            # The iOS adapter itself checks a fresh exact FULL screenshot
+            # after geometry lookup. Do not duplicate that capture here.
+            try:
+                if self.ios:
+                    self.device.act(still,action,deadline=self.end)
                     return
-                except InputFrameChanged:
-                    pass
-            form,still,v,n=self.observe()
-            label=form.save if key=="save" else form.fields[key].label
-            if form!=initial or not visible_label(key,label,v,n):
-                raise TextStop("form-changed-before-click")
-        raise TextStop("form-changed-before-click")
+                if self.device.screenshot()==still:
+                    self.device.act(still,action)
+                    return
+            except InputFrameChanged:
+                # This exception is explicitly pre-dispatch, never uncertain delivery.
+                pass
+            self.note("pre-click-pixels-changed")
+            form=self.native()
+            if form!=initial: raise TextStop("native-form-changed-before-click")
+            frame,now=self.read(self.pair)
+            focused=form.fields[form.focus].control if form.focus in form.fields else None
+            if caret_only_change(reference,now,focused,box):
+                # The original fully corroborated OCR outside the focused
+                # caret is unchanged; native state/focus/geometry is exact.
+                # Rebase on the *new* full frame, then device.act still
+                # requires exact equality of every pixel before sending.
+                self.note("caret-only-rebase")
+            else:
+                v,n=self.read(lambda:(labels(frame,self.lang),labels(now,self.lang)))
+                label=form.save if key=="save" else form.fields[key].label
+                if not visible_label(key,label,v,n):
+                    raise TextStop("visual-anchor-changed-before-click")
+                reference=now
+                self.note("full-ocr-reacquired")
+            still=now
+        raise TextStop("pixel-freshness-exhausted-before-click")
 
     def type(self,form,key,literal):
         self.deadline()
@@ -241,11 +322,13 @@ class TextIO:
 def execute_text(goal,io,budget,authorized):
     # Only fixed reason codes are logged; never format literal, OCR, native
     # values, or underlying exception strings into the result.
-    actions=typed=saved=0
+    actions=typed=saved=input_attempts=save_attempts=0
+    phase="compile"
     try:
         plan=compile_text_goal(goal)
         if budget<2*len(plan)+1: raise TextStop("text-budget")
         if not authorized: return {"completed":False,"reason":"text-authorization-required","steps":0,"input_dispatches":0,"save_dispatches":0}
+        phase="preflight"
         form,still,v,n=io.observe()
         nonce=form.nonce
         before=form.values()
@@ -262,28 +345,43 @@ def execute_text(goal,io,budget,authorized):
             if form.nonce!=nonce or form.values()!=expected or form.writes!=0:
                 raise TextStop("state-changed-before-focus")
             if not visible_label(key,form.fields[key].label,v,n): raise TextStop("ambiguous-visual-field")
+            phase="focus"
             actions+=1
             io.click(form,still,key)
+            phase="focus-confirm"
             form,still,v,n=io.observe()
             if form.nonce!=nonce or form.focus!=key or form.values()!=expected or form.writes!=0:
                 raise TextStop("focus-not-confirmed")
             if not visible_label(key,form.fields[key].label,v,n): raise TextStop("ambiguous-visual-field")
-            typed+=1; actions+=1
+            phase="type"
+            input_attempts+=1; actions+=1
             io.type(form,key,literal)
+            typed+=1
             expected[key]=literal
+            phase="type-confirm"
             form,still,v,n=io.observe()
             if form.nonce!=nonce or form.focus!=key or form.values()!=expected or form.writes!=0:
                 raise TextStop("exact-text-not-confirmed")
         if not visible_label("save",form.save,v,n): raise TextStop("ambiguous-save")
-        saved+=1; actions+=1
+        phase="save"
+        save_attempts+=1; actions+=1
         io.click(form,still,"save")
+        saved+=1
+        phase="save-confirm"
         form,_,_,_=io.observe()
         if form.nonce!=nonce or form.writes!=1 or form.values()!=expected:
             raise TextStop("save-not-confirmed")
         return {"completed":True,"steps":actions,"input_dispatches":typed,"save_dispatches":saved,
-                "completion_evidence":"native-text-readback"}
+                "completion_evidence":"native-text-readback","input_attempts":input_attempts,"save_attempts":save_attempts,
+                "read_diagnostics":getattr(io,"diagnostics",{})}
     except TextStop as error:
         reason=str(error) # All TextStop instances in this module are fixed codes.
-    except (RuntimeError,ValueError,OSError,KeyError,TypeError,IndexError,subprocess.SubprocessError,ET.ParseError):
+    except (RuntimeError,ValueError,OSError,KeyError,TypeError,IndexError,subprocess.SubprocessError,ET.ParseError) as error:
         reason="text-operation-unverified"
-    return {"completed":False,"reason":reason,"steps":actions,"input_dispatches":typed,"save_dispatches":saved}
+        # No raw exception strings, commands, labels, or values.
+        kinds=((TimeoutError,"timeout"),(subprocess.TimeoutExpired,"timeout"),(subprocess.CalledProcessError,"command"),
+               (OSError,"transport"),(ET.ParseError,"xml"),(ValueError,"value"),(RuntimeError,"runtime"))
+        error_kind=next((name for kind,name in kinds if isinstance(error,kind)),"other")
+        reason+=":"+error_kind
+    return {"completed":False,"reason":reason,"phase":phase,"steps":actions,"input_dispatches":typed,"save_dispatches":saved,
+            "input_attempts":input_attempts,"save_attempts":save_attempts,"read_diagnostics":getattr(io,"diagnostics",{})}
