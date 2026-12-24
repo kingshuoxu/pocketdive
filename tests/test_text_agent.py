@@ -186,6 +186,58 @@ class TextAgentTest(unittest.TestCase):
         self.assertEqual(device.screenshot.call_count,2)
         self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1,"caret-alternate-exact-match":1})
 
+    def test_android_alternating_caret_phase_saves_once_with_real_adapter(self):
+        from pocket_dive import Frame,Android
+        from unittest.mock import Mock
+        import time
+        form=replace(FakeIO({"district":"Typed","memo":"Keep"}).form,focus="district")
+        w,h=200,400
+        before=Frame(w,h,bytes(w*h*3));rgb=bytearray(before.rgb)
+        for y in range(65,80): rgb[(y*w+70)*3]=255
+        blink=Frame(w,h,bytes(rgb))
+        device=Android("emulator-5554","com.example.pocketdive")
+        device.dimensions=Mock(return_value=(w,h))
+        device.screenshot=Mock(side_effect=[blink,before])
+        device.shell=Mock()
+        io=TextIO(device,None,"eng",time.monotonic()+20)
+        with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(blink,blink)), \
+             patch("text_agent.labels",side_effect=AssertionError("full OCR unnecessary")):
+            io.click(form,before,"save")
+        device.shell.assert_called_once_with("input","tap","95","160",timeout=8)
+        self.assertEqual(device.screenshot.call_count,2)
+        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1,"caret-alternate-exact-match":1})
+
+    def test_android_guard_rejects_novel_pixels_wrong_package_deadline_and_unknown_delivery(self):
+        from pocket_dive import Frame,Android,InputFrameChanged,GestureDeliveryUnknown
+        from unittest.mock import Mock
+        import subprocess,time
+        a=Frame(200,400,bytes(200*400*3));data=bytearray(a.rgb);data[1000]=255
+        b=Frame(200,400,bytes(data));data[2000]=255
+        novel=Frame(200,400,bytes(data))
+        tap={"action":"tap","x":400,"y":600}
+        for snap,expected in ((a,True),(b,True),(novel,False)):
+            d=Android("emulator-5554","com.example.pocketdive")
+            d.dimensions=Mock(return_value=(200,400)); d.screenshot=Mock(return_value=snap);d.shell=Mock()
+            if expected:
+                self.assertEqual(d.act(a,tap,deadline=time.monotonic()+20,require_exact=True,alternate_frame=b),snap==b)
+            else:
+                with self.assertRaises(InputFrameChanged):
+                    d.act(a,tap,deadline=time.monotonic()+20,require_exact=True,alternate_frame=b)
+            self.assertEqual(d.shell.call_count,int(expected))
+        d=Android("emulator-5554","other.app")
+        d.dimensions=Mock();d.shell=Mock()
+        with self.assertRaises(ValueError): d.act(a,tap,require_exact=True,alternate_frame=b)
+        d.dimensions.assert_not_called();d.shell.assert_not_called()
+        d=Android("emulator-5554","com.example.pocketdive")
+        d.dimensions=Mock(return_value=(200,400)); d.screenshot=Mock(return_value=b);d.shell=Mock()
+        with self.assertRaisesRegex(RuntimeError,"deadline"):
+            d.act(a,tap,deadline=time.monotonic()-1,require_exact=True,alternate_frame=b)
+        d.shell.assert_not_called()
+        d.shell.side_effect=subprocess.TimeoutExpired("adb",8)
+        with self.assertRaises(GestureDeliveryUnknown):
+            d.act(a,tap,deadline=time.monotonic()+20,require_exact=True,alternate_frame=b)
+        self.assertEqual(d.shell.call_count,1)
+
     def test_rebase_rejects_state_change_during_corroboration(self):
         from pocket_dive import Frame, InputFrameChanged
         from types import SimpleNamespace

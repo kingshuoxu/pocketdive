@@ -431,10 +431,16 @@ class Android:
             raise RuntimeError("could not determine Android display size")
         return tuple(map(int, parsed[-1]))
 
-    def act(self, frame, action):
+    def act(self, frame, action, *, deadline=None, require_exact=False, alternate_frame=None):
         validate_action(action)
         if action["action"] not in {"tap", "swipe"}:
             raise ValueError("no gesture requested")
+        if require_exact or alternate_frame is not None:
+            if (self.package!="com.example.pocketdive" or action["action"]!="tap"
+                or not require_exact or (alternate_frame is not None and
+                    (not isinstance(alternate_frame,Frame) or
+                     (alternate_frame.width,alternate_frame.height)!=(frame.width,frame.height)))):
+                raise ValueError("exact alternate guard is restricted to a matching text fixture tap")
         width, height = self.dimensions()
         if width >= height or (width, height) != (frame.width, frame.height):
             raise RuntimeError("gesture requires a portrait frame matching the default display size")
@@ -444,7 +450,17 @@ class Android:
         args = ["input", action["action"], *point("x", "y")]
         if action["action"] == "swipe":
             args += [*point("end_x", "end_y"), "380"]
-        self.assert_foreground()
+        # The explicit native-form path checks exact lossless pixels after
+        # geometry lookup. A second eligible caret phase is also a complete
+        # independently observed frame, never a tolerance or a mask.
+        if require_exact:
+            fresh_frame=self.screenshot()
+            if fresh_frame!=frame and (alternate_frame is None or fresh_frame!=alternate_frame):
+                raise InputFrameChanged("Android screen changed immediately before input; nothing applied")
+        else:
+            self.assert_foreground()
+        if deadline is not None and time.monotonic()>=deadline:
+            raise RuntimeError("task deadline reached before input")
         trace = getattr(self, "trace", None)
         if trace:
             trace.mark("adb-input-start", x=int(args[2]), y=int(args[3]))
@@ -457,6 +473,8 @@ class Android:
         else:
             if trace:
                 trace.mark("adb-input-returned")
+        if alternate_frame is not None:
+            return fresh_frame==alternate_frame and fresh_frame!=frame
 
 
 def decoder(source, live):

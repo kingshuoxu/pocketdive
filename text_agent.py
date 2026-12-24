@@ -268,19 +268,15 @@ class TextIO:
             box=form.save if key=="save" else form.fields[key].control
             x,y=box.center()
             action={"action":"tap","x":x,"y":y}
-            # The iOS adapter itself checks a fresh exact FULL screenshot
-            # after geometry lookup. Do not duplicate that capture here.
+            # Both adapters check a fresh exact FULL screenshot after
+            # geometry lookup. Do not duplicate that capture here.
             try:
-                if self.ios:
-                    if alternate is None:
-                        self.device.act(still,action,deadline=self.end)
-                    else:
-                        matched=self.device.act(still,action,deadline=self.end,alternate_frame=alternate)
-                        if matched is True: self.note("caret-alternate-exact-match")
-                    return
-                if self.device.screenshot()==still:
-                    self.device.act(still,action)
-                    return
+                kwargs={"deadline":self.end}
+                if not self.ios: kwargs["require_exact"]=True
+                if alternate is not None: kwargs["alternate_frame"]=alternate
+                matched=self.device.act(still,action,**kwargs)
+                if matched is True: self.note("caret-alternate-exact-match")
+                return
             except InputFrameChanged:
                 # This exception is explicitly pre-dispatch, never uncertain delivery.
                 pass
@@ -298,9 +294,9 @@ class TextIO:
                 # A final snapshot must exactly match one of these observed
                 # states. No novel pixels/appearance or generalized mask.
                 other=None
-                if self.ios and now!=reference:
+                if now!=reference:
                     other=reference
-                elif self.ios and now==reference and still!=reference and alternate==reference:
+                elif now==reference and still!=reference and alternate==reference:
                     # The other phase was already eligible on this click.
                     other=still
                 if other is not None and self.native()!=initial:

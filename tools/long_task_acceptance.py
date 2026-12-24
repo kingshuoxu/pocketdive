@@ -658,6 +658,16 @@ def text_agent_acceptance(args,sid):
                        save_attempts=report.get("save_attempts"),phase=report.get("phase"),
                        read_diagnostics=report.get("read_diagnostics"),literal_free_cli=clean,
                        capture=report.get("capture"))
+            diagnostics=report.get("read_diagnostics",{})
+            # A dispatched alternate must have its own independently
+            # corroborated rebase. Keep this diagnostic invariant separate
+            # from the persisted value and exact input/save receipt checks.
+            alternate_matches=diagnostics.get("caret-alternate-exact-match",0)
+            rebases=diagnostics.get("caret-only-rebase",0)
+            guard_consistent=(type(alternate_matches) is int and type(rebases) is int
+                              and 0<=alternate_matches<=rebases
+                              and alternate_matches<=report.get("steps",0))
+            row["guard_consistent"]=guard_consistent
             outcome=(result.returncode==0 and report.get("completed") is True
                      if case["writes"] else result.returncode!=0 and report.get("completed") is False
                      and report.get("steps")==0 and report.get("reason") in ("unknown-field","occupied-field"))
@@ -665,7 +675,7 @@ def text_agent_acceptance(args,sid):
             values,writes,focuses=text_agent_receipt(text_source(args,sid,nonce),nonce,not args.serial,
                                                     case["expected"])
             row.update(reopened=values,writes=writes,focuses=focuses,
-                       success=outcome and clean and report.get("model_calls")==report.get("vision_calls")==0
+                       success=outcome and clean and guard_consistent and report.get("model_calls")==report.get("vision_calls")==0
                          and report.get("capture")=="video" and report.get("input_dispatches")==case["inputs"]
                          and report.get("save_dispatches")==case["writes"] and writes==case["writes"]
                          and report.get("input_attempts")==case["inputs"] and report.get("save_attempts")==case["writes"]
