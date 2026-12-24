@@ -32,6 +32,9 @@ final class LongTask: UIResponder, UIApplicationDelegate, UIScrollViewDelegate {
         nonce = args[receiptFlag+1]
         guard nonce.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return false }
         pages = decoded
+        if let textFlag = args.firstIndex(of: "--text-smoke"), args.count > textFlag + 1 {
+            return renderTextSmoke(args[textFlag+1])
+        }
         if let modeFlag = args.firstIndex(of: "--stateful"), args.count > modeFlag + 1 {
             let mode = args[modeFlag+1]
             guard let store = UserDefaults(suiteName: "pocket-state-"+nonce) else { return false }
@@ -70,6 +73,62 @@ final class LongTask: UIResponder, UIApplicationDelegate, UIScrollViewDelegate {
         window.makeKeyAndVisible()
         self.window = window
         render()
+        return true
+    }
+
+    // Independent native-input fixture. The supplied pages contain only
+    // initial values; the actual text field contents are persisted on SAVE.
+    private func renderTextSmoke(_ mode: String) -> Bool {
+        guard mode == "start" || mode == "reopen", pages.map({$0.title}) == ["title","note"],
+              let store = UserDefaults(suiteName:"pocket-text-"+nonce) else { return false }
+        if mode == "start" {
+            store.removePersistentDomain(forName:"pocket-text-"+nonce)
+            for page in pages { guard let initial = page.initial else { return false }; store.set(initial,forKey:page.title) }
+            store.set(0,forKey:"writes")
+        } else if store.object(forKey:"writes") == nil { return false }
+        controller.view.backgroundColor = .white
+        controller.overrideUserInterfaceStyle = .light
+        let form = UIStackView(); form.axis = .vertical; form.spacing = 6
+        form.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(form)
+        let safe = controller.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([form.topAnchor.constraint(equalTo:safe.topAnchor,constant:12),
+            form.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:20),
+            form.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-20)])
+        func row(_ value: String, _ id: String) -> UILabel {
+            let l = UILabel(); l.text = value; l.accessibilityIdentifier = id
+            l.font = .systemFont(ofSize:18); l.textColor = .black
+            form.addArrangedSubview(l); return l
+        }
+        let receipt = row("TEXT WRITES "+String(store.integer(forKey:"writes")),"text-receipt-"+nonce)
+        if mode == "reopen" {
+            for page in pages { _ = row(store.string(forKey:page.title) ?? "MISSING","text-stored-"+page.title+"-"+nonce) }
+        } else {
+            let focus = row("FOCUS none","text-focus-"+nonce)
+            var fields: [UITextField] = []
+            for page in pages {
+                let key = page.title
+                _ = row(key,"text-label-"+key+"-"+nonce)
+                let field = UITextField(); field.borderStyle = .roundedRect
+                field.text = store.string(forKey:key); field.accessibilityIdentifier = "text-field-"+key+"-"+nonce
+                field.autocorrectionType = .no; field.autocapitalizationType = .none
+                field.smartQuotesType = .no; field.smartDashesType = .no
+                field.heightAnchor.constraint(equalToConstant:42).isActive = true
+                field.addAction(UIAction { _ in focus.text = "FOCUS "+key },for:.editingDidBegin)
+                field.addAction(UIAction { _ in focus.text = "FOCUS none" },for:.editingDidEnd)
+                form.addArrangedSubview(field); fields.append(field)
+            }
+            let save = UIButton(type:.system); save.setTitle("SAVE",for:.normal); save.accessibilityIdentifier = "text-save-"+nonce
+            save.heightAnchor.constraint(equalToConstant:44).isActive = true
+            save.addAction(UIAction { _ in
+                for (key,field) in zip(["title","note"],fields) { store.set(field.text ?? "",forKey:key) }
+                let writes = store.integer(forKey:"writes")+1; store.set(writes,forKey:"writes")
+                receipt.text = "TEXT WRITES "+String(writes)
+            },for:.touchUpInside)
+            form.addArrangedSubview(save)
+        }
+        let window = UIWindow(frame:UIScreen.main.bounds)
+        window.rootViewController = controller; window.makeKeyAndVisible(); self.window = window
         return true
     }
 

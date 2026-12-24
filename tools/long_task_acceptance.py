@@ -313,6 +313,208 @@ def scroll_acceptance(args,sid):
     return all(r["success"] for r in rows)
 
 
+TEXT_HASH="36df5b9cdef465212eb5afbe0045f1dd155c8ef8a9284108f682f769bc5b6ae2"
+
+def input_text_argument(literal):
+    # ADB's input text uses a virtual keyboard character map, not an IME.
+    # Restrict to a deliberately small shell-safe, case-preserving subset.
+    if not re.fullmatch(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*",literal) or len(literal)>64:
+        raise ValueError("unsupported text smoke literal")
+    return literal.replace(" ","%s")
+
+
+def text_pages(initial):
+    # The fixture never receives the target, literal, expected values or
+    # whether the test should stop. It only receives its starting state.
+    return {"pages":[{"title":key,"initial":initial[key],"options":[],"correct":""}
+                     for key in ("title","note")]}
+
+
+def text_launch(args,sid,nonce,initial,mode):
+    encoded=payload(text_pages(initial))
+    if args.serial:
+        adb(args,"shell","am","force-stop","com.example.pocketdive")
+        adb(args,"shell","am","start","-W","-n","com.example.pocketdive/.LongTaskActivity",
+            "--es","pages",encoded,"--es","receipt",nonce,"--es","text-smoke",mode)
+    else:
+        route="/session/"+sid+"/execute/sync"
+        request(route,{"script":"mobile: terminateApp","args":[{"bundleId":BUNDLE}]},timeout=60)
+        request(route,{"script":"mobile: launchApp","args":[{"bundleId":BUNDLE,
+            "arguments":["--pages",encoded,"--receipt",nonce,"--text-smoke",mode]}]},timeout=180)
+    time.sleep(.7)
+
+
+def text_foreground(args,sid):
+    if args.serial:
+        from pocket_dive import Android
+        Android(args.serial,"com.example.pocketdive").assert_foreground()
+    else:
+        active=request("/session/"+sid+"/execute/sync",{"script":"mobile: activeAppInfo","args":[]},timeout=30)
+        if not isinstance(active,dict) or active.get("bundleId")!=BUNDLE:
+            raise RuntimeError("fixture not in foreground")
+
+
+def text_source(args,sid,nonce):
+    text_foreground(args,sid)
+    if args.serial:
+        path="/sdcard/pocket-text-"+nonce+".xml"
+        adb(args,"shell","uiautomator","dump",path,timeout=45)
+        try: xml=adb(args,"shell","cat",path,timeout=10)
+        finally: adb(args,"shell","rm",path,timeout=10)
+    else:
+        xml=request("/session/"+sid+"/source",timeout=30)
+    text_foreground(args,sid)
+    return ET.fromstring(xml)
+
+
+def text_node(tree,identifier,ios):
+    attr="name" if ios else "content-desc"
+    nodes=[n for n in tree.iter() if n.attrib.get(attr)==identifier]
+    if len(nodes)!=1: raise RuntimeError("missing or ambiguous text fixture node: "+identifier.rsplit("-",1)[0])
+    if not ios and nodes[0].attrib.get("package")!="com.example.pocketdive":
+        raise RuntimeError("text node not in fixture")
+    return nodes[0]
+
+
+def text_snapshot(tree,nonce,ios,reopen=False):
+    fields={}
+    for key in ("title","note"):
+        n=text_node(tree,"text-"+("stored-" if reopen else "field-")+key+"-"+nonce,ios)
+        if not reopen:
+            if ios and n.tag!="XCUIElementTypeTextField": raise RuntimeError("not a native iOS text field")
+            if not ios and n.attrib.get("class")!="android.widget.EditText": raise RuntimeError("not a native Android text field")
+        # Empty native iOS field values can be omitted; no placeholder is set.
+        fields[key]=n.attrib.get(("label" if reopen else "value") if ios else "text","")
+    if ios:
+        n=text_node(tree,"text-receipt-"+nonce,ios)
+        receipt=re.fullmatch(r"TEXT WRITES (\d+)",n.attrib.get("label",""))
+        focus=None
+        if not reopen:
+            match=re.fullmatch(r"FOCUS (title|note|none)",text_node(tree,"text-focus-"+nonce,ios).attrib.get("label",""))
+            focus=match.group(1) if match else None
+    else:
+        pattern=re.compile(r"TEXT RECEIPT "+re.escape(nonce)+r" (\d+)")
+        receipts=[m for n in tree.iter() if n.attrib.get("package")=="com.example.pocketdive"
+                  and (m:=pattern.fullmatch(n.attrib.get("content-desc","")))]
+        receipt=receipts[0] if len(receipts)==1 else None
+        fp=re.compile(r"TEXT FOCUS "+re.escape(nonce)+r" (title|note|none)")
+        focuses=[m.group(1) for n in tree.iter() if n.attrib.get("package")=="com.example.pocketdive"
+                 and (m:=fp.fullmatch(n.attrib.get("content-desc","")))]
+        focus=None if reopen else (focuses[0] if len(focuses)==1 else None)
+        if not reopen and focus in fields:
+            # The platform accessibility tree must also mark the native
+            # EditText as focused, not merely our fixture's event receipt.
+            n=text_node(tree,"text-field-"+focus+"-"+nonce,ios)
+            if n.attrib.get("focused")!="true": raise RuntimeError("Android focus receipt disagrees with native field")
+    if receipt is None or (not reopen and focus not in ("title","note","none")):
+        raise RuntimeError("invalid text fixture receipt")
+    return fields,int(receipt.group(1)),focus
+
+
+def text_element(sid,identifier):
+    values=request("/session/"+sid+"/elements",{"using":"accessibility id","value":identifier},timeout=30)
+    if not isinstance(values,list) or len(values)!=1:
+        raise RuntimeError("missing or ambiguous iOS input element")
+    element=values[0].get("element-6066-11e4-a52e-4f735466cecf")
+    if not isinstance(element,str) or not re.fullmatch(r"[A-Za-z0-9-]+",element):
+        raise RuntimeError("invalid iOS input element id")
+    return "/session/"+sid+"/element/"+element
+
+
+def text_click(args,sid,tree,identifier):
+    ios=not args.serial
+    node=text_node(tree,identifier,ios)
+    text_foreground(args,sid)
+    if ios:
+        request(text_element(sid,identifier)+"/click",{},timeout=30)
+    else:
+        m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.attrib.get("bounds",""))
+        if not m or node.attrib.get("enabled")!="true":
+            raise RuntimeError("invalid native text control bounds")
+        x1,y1,x2,y2=map(int,m.groups())
+        if x2<=x1 or y2<=y1: raise RuntimeError("empty native text control bounds")
+        adb(args,"shell","input","tap",str((x1+x2)//2),str((y1+y2)//2),timeout=10)
+
+
+def text_smoke_case(args,sid,case,nonce):
+    """Fixture-specific harness, not an agent task or OCR locator score."""
+    started=time.monotonic()
+    ios=not args.serial
+    target=case["target"]
+    row={"case":case["id"],"mechanism":"element-send-keys" if ios else "adb-input-text",
+         "success":False,"input_dispatches":0,"save_dispatches":0}
+    try:
+        encoded=input_text_argument(case["literal"])
+        text_launch(args,sid,nonce,case["initial"],"start")
+        tree=text_source(args,sid,nonce)
+        initial,writes,focus=text_snapshot(tree,nonce,ios)
+        if initial!=case["initial"] or writes!=0 or focus!="none":
+            raise RuntimeError("incorrect fresh text fields")
+        if initial[target]:
+            # A request to enter into an occupied field does not authorize
+            # clearing, overwriting, or silently appending. No gestures.
+            row.update(stopped="occupied field",observed=initial)
+        else:
+            identifier="text-field-"+target+"-"+nonce
+            text_click(args,sid,tree,identifier)
+            time.sleep(.5)
+            tree=text_source(args,sid,nonce)
+            focused,writes,focus=text_snapshot(tree,nonce,ios)
+            if focus!=target or focused!=initial or writes!=0:
+                raise RuntimeError("text focus or neighboring field not independently confirmed")
+            text_foreground(args,sid)
+            row["input_dispatches"]+=1
+            if ios:
+                request(text_element(sid,identifier)+"/value",{"text":case["literal"]},timeout=45)
+            else:
+                adb(args,"shell","input","text",encoded,timeout=15)
+            # Never retry a dispatch with uncertain delivery. Native UI
+            # must contain exact case-sensitive values before clicking SAVE.
+            time.sleep(.5)
+            tree=text_source(args,sid,nonce)
+            observed,writes,focus=text_snapshot(tree,nonce,ios)
+            row.update(observed=observed,focus=focus)
+            if focus!=target or observed!=case["expected"] or writes!=0:
+                raise RuntimeError("wrong actual native text; not saving")
+            row["save_dispatches"]+=1
+            text_click(args,sid,tree,"text-save-"+nonce)
+            saved,writes,_=text_snapshot(text_source(args,sid,nonce),nonce,ios)
+            row.update(saved=saved,writes=writes)
+            if saved!=case["expected"] or writes!=1: raise RuntimeError("save not confirmed")
+        row["action_ok"]=True
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as error:
+        row["error"]=str(error)[:240]
+    # Kill and reopen independently even after a failed or refused dispatch.
+    try:
+        text_launch(args,sid,nonce,case["initial"],"reopen")
+        reopened,writes,_=text_snapshot(text_source(args,sid,nonce),nonce,ios,reopen=True)
+        row.update(reopened=reopened,reopened_writes=writes)
+        row["success"]=(row.get("action_ok") is True and row["input_dispatches"]==case["writes"]
+                        and row["save_dispatches"]==case["writes"] and reopened==case["expected"]
+                        and writes==case["writes"])
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as error:
+        row["reopen_error"]=str(error)[:240]
+    row["seconds"]=round(time.monotonic()-started,2)
+    return row
+
+
+def text_smoke_acceptance(args,sid):
+    from types import SimpleNamespace
+    from autonomous import require_test_device
+    from pocket_dive import Android, IOSTestDevice
+    package="com.example.pocketdive" if args.serial else BUNDLE
+    device=Android(args.serial,package) if args.serial else IOSTestDevice(SERVER,sid,package)
+    require_test_device(device,SimpleNamespace(serial=args.serial,package=package))
+    raw=(ROOT/"tests/text/holdout-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=TEXT_HASH: raise RuntimeError("text smoke corpus changed")
+    rows=[]
+    for case in json.loads(raw):
+        row=text_smoke_case(args,sid,case,uuid.uuid4().hex)
+        rows.append(row)
+        print(json.dumps({"text_smoke_result":row}),flush=True)
+    return all(r["success"] for r in rows)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True)
@@ -380,7 +582,9 @@ def main():
             print(json.dumps({"stateful_suite_passed":stateful_ok}),flush=True)
             scroll_ok=scroll_acceptance(args,sid)
             print(json.dumps({"scroll_suite_passed":scroll_ok}),flush=True)
-            stateful_ok=stateful_ok and scroll_ok
+            text_ok=text_smoke_acceptance(args,sid)
+            print(json.dumps({"text_smoke_passed":text_ok}),flush=True)
+            stateful_ok=stateful_ok and scroll_ok and text_ok
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")

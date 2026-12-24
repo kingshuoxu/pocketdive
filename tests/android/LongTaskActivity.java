@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
+import android.text.InputType;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.ScrollView;
@@ -36,6 +38,11 @@ public final class LongTaskActivity extends Activity {
             pages = new JSONArray(new String(Base64.decode(getIntent().getStringExtra("pages"), Base64.DEFAULT), "UTF-8"));
             if (pages.length()<1 || pages.length()>40) throw new IllegalArgumentException();
         } catch (Exception e) { finish(); return; }
+        String textMode=getIntent().getStringExtra("text-smoke");
+        if(textMode!=null) {
+            try { renderTextSmoke(textMode); } catch(Exception e) { finish(); }
+            return;
+        }
         String mode=getIntent().getStringExtra("stateful");
         if ("start".equals(mode) || "reopen".equals(mode)) {
             persisted=getSharedPreferences("pocket-state-"+nonce,MODE_PRIVATE);
@@ -67,6 +74,63 @@ public final class LongTaskActivity extends Activity {
         root.setGravity(Gravity.CENTER);
         setContentView(root);
         render();
+    }
+
+    // Separate native-input fixture; no target or expected literal is given
+    // to it. Only the actual edited values may be committed.
+    private void renderTextSmoke(String mode) throws Exception {
+        if(!"start".equals(mode) && !"reopen".equals(mode)) throw new IllegalArgumentException();
+        if(pages.length()!=2 || !"title".equals(pages.getJSONObject(0).getString("title"))
+            || !"note".equals(pages.getJSONObject(1).getString("title"))) throw new IllegalArgumentException();
+        SharedPreferences store=getSharedPreferences("pocket-text-"+nonce,MODE_PRIVATE);
+        if("start".equals(mode)) {
+            if(!store.edit().clear().putString("title",pages.getJSONObject(0).getString("initial"))
+                    .putString("note",pages.getJSONObject(1).getString("initial")).putInt("writes",0).commit())
+                throw new IllegalStateException("initial state not saved");
+        } else if(!store.contains("writes")) throw new IllegalStateException("missing state");
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24,16,24,16);
+        box.setFocusableInTouchMode(true); setContentView(box);
+        TextView receipt=new TextView(this);
+        receipt.setText("TEXT WRITES "+store.getInt("writes",0));
+        receipt.setContentDescription("TEXT RECEIPT "+nonce+" "+store.getInt("writes",0));
+        box.addView(receipt);
+        if("reopen".equals(mode)) {
+            for(String key:new String[]{"title","note"}) {
+                TextView value=new TextView(this); value.setText(store.getString(key,"MISSING"));
+                value.setContentDescription("text-stored-"+key+"-"+nonce); box.addView(value);
+            }
+            return;
+        }
+        TextView focus=new TextView(this); focus.setText("FOCUS NONE"); box.addView(focus);
+        focus.setContentDescription("TEXT FOCUS "+nonce+" none");
+        EditText[] fields=new EditText[2];
+        final String[] keys={"title","note"};
+        for(int i=0;i<2;i++) {
+            final String key=keys[i];
+            TextView label=new TextView(this); label.setText(key); box.addView(label);
+            EditText field=new EditText(this);
+            field.setSingleLine(true); field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            field.setText(store.getString(key,"")); field.setTextSize(20);
+            field.setContentDescription("text-field-"+key+"-"+nonce);
+            field.setOnFocusChangeListener((v,hasFocus)->{
+                if(hasFocus) { focus.setText("FOCUS "+key); focus.setContentDescription("TEXT FOCUS "+nonce+" "+key); }
+                else { focus.setText("FOCUS NONE"); focus.setContentDescription("TEXT FOCUS "+nonce+" none"); }
+            });
+            fields[i]=field; box.addView(field);
+        }
+        Button save=new Button(this); save.setText("SAVE"); save.setContentDescription("text-save-"+nonce);
+        save.setOnClickListener(v->{
+            int writes=store.getInt("writes",0)+1;
+            if(!store.edit().putString("title",fields[0].getText().toString())
+                    .putString("note",fields[1].getText().toString()).putInt("writes",writes).commit())
+                throw new IllegalStateException("save failed");
+            receipt.setText("TEXT WRITES "+writes); receipt.setContentDescription("TEXT RECEIPT "+nonce+" "+writes);
+        });
+        box.addView(save); box.requestFocus();
     }
 
     private TextView label(String title, int size) {
