@@ -991,9 +991,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     raise SafeStop("task deadline or gesture budget exhausted")
 
 
-def require_test_device(device, args):
+def require_test_device(device, args, *, cross_app=False):
     if args.serial:
-        if not re.fullmatch(r"emulator-\d+",args.serial) or args.package!=ANDROID_FIXTURE:
+        if not re.fullmatch(r"emulator-\d+",args.serial) or args.package not in ({ANDROID_FIXTURE,ANDROID_FIXTURE+".secondary"} if cross_app else {ANDROID_FIXTURE}):
             raise SafeStop("autonomous input is only enabled in the disposable Android emulator fixture")
         if device.shell("getprop","ro.kernel.qemu").strip()!="1":
             raise SafeStop("not an Android emulator")
@@ -1001,7 +1001,7 @@ def require_test_device(device, args):
         # Appium session metadata must identify an actual local simulator;
         # reject real-device sessions and unknown capability shapes.
         caps=device.request("/appium/capabilities")
-        if (args.package!=IOS_FIXTURE or not isinstance(caps,dict)):
+        if (args.package not in ({IOS_FIXTURE,IOS_FIXTURE+".secondary"} if cross_app else {IOS_FIXTURE}) or not isinstance(caps,dict)):
             raise SafeStop("cannot verify disposable iOS simulator session")
         caps=caps.get("capabilities",caps)
         udid=caps.get("udid") or caps.get("appium:udid")
@@ -1035,6 +1035,7 @@ def main():
     p.add_argument("--seconds",type=int,default=420)
     p.add_argument("--capture",choices=["video","native"],default="video")
     p.add_argument("--authorize-sandbox",action="store_true")
+    p.add_argument("--allow-app-switch",action="store_true",help="local-only explicit two-app goals in the disposable simulator fixtures")
     p.add_argument("--allow-text",action="store_true",help="local-only explicit text goals in disposable native form fixture")
     p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
     p.add_argument("--transition-only",action="store_true",help="legacy synthetic click-receipt benchmark; does not prove final values")
@@ -1042,6 +1043,19 @@ def main():
     if args.allow_scroll and args.transition_only: p.error("scroll requires strict final-state readback")
     if not (1<=args.max_steps<=50 and 20<=args.seconds<=900 and 1<=len(args.goal)<=2500 and 1<=args.max_model_calls<=50):
         p.error("invalid goal, time, or gesture budget")
+    if args.allow_app_switch:
+        if (args.allow_text or args.allow_scroll or args.transition_only or args.done_label
+                or args.goal_contract or args.planner_model or args.provider!="local" or args.vision_model
+                or args.allow_remote_vision or args.api_key_env or args.require_model_plan or args.capture!="video"):
+            p.error("cross-app goals are local-only explicit assignments with live video")
+        for name in ("POCKETDIVE_MODEL_API_KEY","POCKETDIVE_DEEPSEEK_KEY"):
+            os.environ.pop(name,None)
+        # Avoid importing a second autonomous module when this file is the CLI.
+        sys.modules.setdefault("autonomous",sys.modules[__name__])
+        from cross_app import execute_cross
+        report=execute_cross(args,emit=lambda text:print(text,flush=True))
+        print(json.dumps(report,ensure_ascii=False),flush=True)
+        return int(not report["completed"])
     if args.allow_text:
         # Handle this path before model/key construction. Never emit
         # goal text, native field values, OCR or raw exception messages.

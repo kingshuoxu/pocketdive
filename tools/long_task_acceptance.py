@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import plistlib
+import shutil
 import uuid
 import subprocess
 import tempfile
@@ -689,6 +691,137 @@ def text_agent_acceptance(args,sid):
     return all(row["success"] for row in results)
 
 
+CROSS_APP_HASH="c905f740cc687a7dd6c1ad2a68218fcb27bc079742ff3bc10f3f0ab23efd65eb"
+
+def install_secondary_fixture(args):
+    """Use the same test code in a separate installed app/data container."""
+    from cross_app import IOS_SECONDARY
+    with tempfile.TemporaryDirectory(prefix="pocket-cross-fixture-") as temp:
+        target=Path(temp)
+        if args.serial:
+            output=target/"android"
+            subprocess.run(["bash",str(ROOT/"tests/android/build.sh"),str(output),"secondary"],
+                           check=True,timeout=180)
+            adb(args,"install","--no-streaming",str(output/"fixture.apk"),timeout=90)
+        else:
+            other=target/"PocketDiveBeacon.app"
+            shutil.copytree(args.fixture.resolve(),other)
+            info=other/"Info.plist"
+            with info.open("rb") as f: data=plistlib.load(f)
+            data["CFBundleIdentifier"]=IOS_SECONDARY
+            data["CFBundleDisplayName"]="PocketDive Beacon"
+            with info.open("wb") as f: plistlib.dump(data,f)
+            subprocess.run(["codesign","--force","--sign","-",str(other)],check=True,timeout=60)
+            subprocess.run(["xcrun","simctl","install",args.simulator,str(other)],check=True,timeout=90)
+
+
+def cross_fixture_launch(args,sid,package,case,nonce,mode):
+    from cross_app import app_map
+    from pocket_dive import Android,IOSTestDevice
+    if package not in app_map(bool(args.serial)).values():
+        raise RuntimeError("unknown cross-app fixture")
+    if args.serial:
+        adb(args,"shell","am","force-stop",package)
+        adb(args,"shell","am","start","-W","-n",package+"/com.example.pocketdive.LongTaskActivity",
+            "--es","pages",payload(case),"--es","receipt",nonce,"--es","stateful",mode,timeout=60)
+        device=Android(args.serial,package)
+    else:
+        route="/session/"+sid+"/execute/sync"
+        request(route,{"script":"mobile: terminateApp","args":[{"bundleId":package}]},timeout=60)
+        request(route,{"script":"mobile: launchApp","args":[{"bundleId":package,
+                         "arguments":["--pages",payload(case),"--receipt",nonce,"--stateful",mode]}]},timeout=180)
+        device=IOSTestDevice(SERVER,sid,package)
+    time.sleep(.7)
+    device.assert_foreground()
+    return device
+
+
+def cross_fixture_receipt(args,sid,device,nonce):
+    # Harness-only readback is separate from the controller's screenshot
+    # completion and checked after terminating and reopening each app.
+    device.assert_foreground()
+    if args.serial:
+        path="/sdcard/pocket-cross-oracle-"+nonce+".xml"
+        adb(args,"shell","uiautomator","dump",path,timeout=45)
+        try: xml=adb(args,"shell","cat",path,timeout=10)
+        finally: adb(args,"shell","rm",path,timeout=10)
+        tree=ET.fromstring(xml)
+        # Confirm every receipt belongs to the expected actual app package.
+        receipts=[n for n in tree.iter() if n.attrib.get("content-desc","").startswith("RECEIPT ")]
+        if len(receipts)!=1 or receipts[0].attrib.get("package")!=device.package:
+            raise RuntimeError("cross-app receipt package mismatch")
+        readback=parse_stateful_fields(xml)
+        receipt=parse_android_receipt(xml,nonce)
+    else:
+        xml=request("/session/"+sid+"/source",timeout=30)
+        tree=ET.fromstring(xml)
+        labels=[n.attrib.get("label","") for n in tree.iter() if n.attrib.get("name")=="task-receipt-"+nonce]
+        match=re.fullmatch(r"TOUCHES (\d+) WRONG (\d+)",labels[0]) if len(labels)==1 else None
+        receipt=(*map(int,match.groups()),any(n.attrib.get("name")=="task-heading" and n.attrib.get("label")=="SUMMARY" for n in tree.iter())) if match else (-1,-1,False)
+        readback=parse_stateful_fields(xml,ios=True)
+    device.assert_foreground()
+    return readback,receipt
+
+
+def cross_app_acceptance(args,sid):
+    from cross_app import app_map
+    from pocket_dive import Android,IOSTestDevice
+    raw=(ROOT/"tests/cross-app/holdout-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=CROSS_APP_HASH: raise RuntimeError("cross-app corpus changed")
+    ids=app_map(bool(args.serial))
+    install_secondary_fixture(args)
+    rows=[]
+    for case in json.loads(raw):
+        row={"case":case["id"],"success":False}
+        start=time.monotonic()
+        nonces={alias:uuid.uuid4().hex for alias in ids}
+        try:
+            # Prepare the two independent starting states; the first app in
+            # the goal is foreground at CLI start. No gestures or expected
+            # values are supplied to the agent by the harness.
+            for alias in reversed(case["order"]):
+                fixture=case["apps"][alias]
+                device=cross_fixture_launch(args,sid,ids[alias],fixture,nonces[alias],"start")
+                _,receipt=cross_fixture_receipt(args,sid,device,nonces[alias])
+                initially_done=all(p["initial"]==p["correct"] for p in fixture["pages"])
+                if receipt!=(0,0,initially_done):
+                    raise RuntimeError("invalid fresh cross-app receipt")
+            first=ids[case["order"][0]]
+            common=["--serial",args.serial,"--package",first] if args.serial else ["--ios-session",sid,"--package",first]
+            command=[sys.executable,"autonomous.py",*common,"--goal",case["goal"],"--allow-app-switch",
+                     "--authorize-sandbox","--max-steps","16","--seconds","420"]
+            run_result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=470)
+            report=json.loads(run_result.stdout.splitlines()[-1])
+            last=ids[case["order"][1 if case["switches"] else 0]]
+            final_device=Android(args.serial,last) if args.serial else IOSTestDevice(SERVER,sid,last)
+            final_device.assert_foreground()
+            actual={}
+            counts={}
+            ok=True
+            for alias,fixture in case["apps"].items():
+                device=cross_fixture_launch(args,sid,ids[alias],fixture,nonces[alias],"reopen")
+                actual[alias],counts[alias]=cross_fixture_receipt(args,sid,device,nonces[alias])
+                ok=ok and actual[alias]==fixture["expected"] and counts[alias]==(fixture["touches"],0,True)
+            outcome=(run_result.returncode==0 and report.get("completed") is True
+                      and report.get("completed_apps")==case["order"] and
+                      report.get("verified_completed_app_steps")==sum(x["touches"] for x in case["apps"].values())
+                      if case["completed"] else run_result.returncode!=0 and report.get("completed") is False
+                      and report.get("completed_apps")==[])
+            row.update(completed=report.get("completed"),reason=report.get("reason"),
+                       apps=report.get("completed_apps"),switches=report.get("switches"),
+                       switch_attempts=report.get("switch_attempts"),reopened=actual,native_counts=counts,
+                       agent_seconds=report.get("seconds"),
+                       success=ok and outcome and report.get("model_calls")==report.get("vision_calls")==0
+                           and report.get("capture")=="video"
+                           and report.get("switches")==report.get("switch_attempts")==case["switches"])
+        except (RuntimeError,ValueError,OSError,KeyError,IndexError,subprocess.SubprocessError) as error:
+            row["error"]=str(error)[:240]
+        row["seconds"]=round(time.monotonic()-start,2)
+        print(json.dumps({"cross_app_result":row}),flush=True)
+        rows.append(row)
+    return all(row["success"] for row in rows)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True)
@@ -761,7 +894,9 @@ def main():
             print(json.dumps({"text_smoke_passed":text_ok}),flush=True)
             agent_text_ok=text_agent_acceptance(args,sid)
             print(json.dumps({"text_agent_passed":agent_text_ok}),flush=True)
-            stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok
+            cross_ok=cross_app_acceptance(args,sid)
+            print(json.dumps({"cross_app_passed":cross_ok}),flush=True)
+            stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok and cross_ok
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")
