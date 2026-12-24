@@ -48,6 +48,14 @@ def candidates(frame, lang):
     return candidates_from_words(frame,ocr(frame,lang))
 
 
+def recognize_with_words(frame,lang):
+    # Retain the unfiltered OCR words of this one fresh source. Compact
+    # labels and horizontal readback rows are different interpretations of
+    # the exact same recognition output, not separate image captures.
+    words=ocr(frame,lang)
+    return candidates_from_words(frame,words),words
+
+
 def candidates_from_words(frame, words):
     out = []
     for line in ocr_labels(words):
@@ -597,13 +605,17 @@ def is_ocr_timeout(error):
 
 
 def state_readback_candidates(frame,lang):
+    return state_readback_from_words(frame,ocr(frame,lang))
+
+
+def state_readback_from_words(frame,words):
     """Extract complete horizontal readback rows, including isolated = tokens.
 
     Unlike tappable labels, a readback is a whole line, not a compact control.
     Never discard a low-confidence token and then infer a partial value.
     """
     rows=[]
-    for word in sorted(ocr(frame,lang),key=lambda w:(w["box"][1]+w["box"][3]/2,w["box"][0])):
+    for word in sorted(words,key=lambda w:(w["box"][1]+w["box"][3]/2,w["box"][0])):
         x,y,w,h=word["box"]
         if w<=0 or h<=0: continue
         cy=y+h/2
@@ -735,8 +747,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         return device.timed(phase,fn,*args,**kwargs) if ios else fn(*args,**kwargs)
 
     def recognize_native(frame,language):
-        words=ocr(frame,language)
-        return candidates_from_words(frame,words),NativeOCRObservation(frame,language,words)
+        items,words=recognize_with_words(frame,language)
+        return items,NativeOCRObservation(frame,language,words)
 
     def retry_observation(error,stage):
         nonlocal read_timeouts
@@ -755,10 +767,14 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         prior_video,prior_native=previous_video,previous_native
         # Consume once: retries must capture and recognize independently.
         previous_video=previous_native=None
+        decision_words=None
         try:
-            if prior_video is not None and prior_video[0]==frame:
+            if (prior_video is not None and prior_video[0]==frame
+                and not any(c.text==wanted for c in prior_video[1])):
                 items=list(prior_video[1])
                 emit(json.dumps({"ocr_reuse":"decision_video","step":applied+1}))
+            elif require_final_values:
+                items,decision_words=measure("decision_ocr",recognize_with_words,frame,lang)
             else:
                 items = measure("decision_ocr",candidates,frame,lang)
         except subprocess.TimeoutExpired as error:
@@ -774,8 +790,16 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             native = device.screenshot()
             if not codec_agrees(frame,native):
                 raise SafeStop("completion screen changed")
+            native_words=None
             try:
-                native_items=measure("terminal_ocr",candidates,native,lang)
+                if require_final_values:
+                    if decision_words is None:
+                        # Defensive: terminal evidence must never originate
+                        # from a prior step, even on an exact pixel match.
+                        raise SafeStop("terminal requires fresh recognition")
+                    native_items,native_words=measure("terminal_ocr",recognize_with_words,native,lang)
+                else:
+                    native_items=measure("terminal_ocr",candidates,native,lang)
             except subprocess.TimeoutExpired as error:
                 retry_observation(error,"terminal-native")
                 continue
@@ -786,12 +810,12 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 if not isinstance(criteria,dict):
                     raise SafeStop("terminal readback lacks a goal contract")
                 if criteria:
-                    try:
-                        video_state=measure("terminal_readback_video",state_readback_candidates,frame,lang)
-                        native_state=measure("terminal_readback_native",state_readback_candidates,native,lang)
-                    except subprocess.TimeoutExpired as error:
-                        retry_observation(error,"terminal-readback")
-                        continue
+                    # Two separately captured/recognized sources; reuse
+                    # neither across sources nor across steps. No tokens
+                    # were filtered by the compact-label interpretation.
+                    video_state=measure("terminal_readback_video_parse",state_readback_from_words,frame,decision_words)
+                    native_state=measure("terminal_readback_native_parse",state_readback_from_words,native,native_words)
+                    emit(json.dumps({"terminal_readback":"two-fresh-source-ocr","step":applied}))
                     if not final_state_evidence(criteria,video_state,native_state):
                         raise SafeStop("terminal readback does not independently confirm every requested value")
             return {"completed":True,"steps":applied,"evidence":wanted,"history":history,

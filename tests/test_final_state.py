@@ -30,7 +30,8 @@ class FinalStateTest(unittest.TestCase):
     def execute(self,phone,readback=None):
         planner=LocalPlanner("http://127.0.0.1:8080","unused")
         with patch("autonomous.candidates",side_effect=lambda frame,lang:phone.pages[frame]), \
-             patch("autonomous.state_readback_candidates",side_effect=lambda frame,lang:readback if readback is not None else phone.pages[frame]), \
+             patch("autonomous.recognize_with_words",side_effect=lambda frame,lang:(phone.pages[frame],phone.pages[frame])), \
+             patch("autonomous.state_readback_from_words",side_effect=lambda frame,words:readback if readback is not None else words), \
              patch("autonomous.codec_agrees",side_effect=lambda a,b:a==b), \
              patch("autonomous.check_lossless_target"), \
              patch.object(planner,"_call",side_effect=AssertionError("unexpected model call")):
@@ -95,3 +96,77 @@ class RealOCRStateTest(unittest.TestCase):
         rows=state_readback_candidates(decode_png(png),"eng")
         self.assertTrue(final_state_evidence({"theme":"dark","volume":"quiet"},rows,rows))
         self.assertFalse(final_state_evidence({"theme":"dark","volume":"loud"},rows,rows))
+
+    def test_two_fresh_ocr_invocations_produce_same_real_readback(self):
+        import subprocess,time
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import autonomous
+        from pocket_dive import decode_png
+        def render(accent):
+            strings=["SUMMARY","Accent = "+accent,"Format = Journal","Language = English"]
+            draw=",".join(f"drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='{s}':fontsize=40:fontcolor=black:x=(w-tw)/2:y={100+i*125}"
+                          for i,s in enumerate(strings))
+            return decode_png(subprocess.check_output(["ffmpeg","-v","error","-f","lavfi","-i","color=white:size=540x800,"+draw,
+                    "-frames:v","1","-threads","1","-c:v","png","-f","image2pipe","-"]))
+        good=render("Coral"); wrong=render("Slate")
+        class Source:
+            seq=0
+            def next(self,since,seconds):
+                self.seq+=1
+                return self.seq,time.monotonic(),good
+        for native,expected in ((good,True),(wrong,False)):
+            with self.subTest(expected=expected):
+                # Compare the original two parsers with their same-word
+                # equivalents on independent synthetic source frames.
+                for frame in (good,native):
+                    items,words=autonomous.recognize_with_words(frame,"eng")
+                    self.assertEqual(items,autonomous.candidates(frame,"eng"))
+                    self.assertEqual(autonomous.state_readback_from_words(frame,words),
+                                     autonomous.state_readback_candidates(frame,"eng"))
+                device=SimpleNamespace(assert_foreground=Mock(),screenshot=Mock(return_value=native),act=Mock())
+                planner=LocalPlanner("http://127.0.0.1:8080","unused")
+                events=[]
+                with patch("autonomous.ocr",wraps=autonomous.ocr) as recognize, \
+                     patch("autonomous.codec_agrees",return_value=True):
+                    args=(device,Source(),planner,"Accent = Coral; Format = Journal; finish at SUMMARY","eng",5,20)
+                    if expected:
+                        result=run_goal(*args,authorize=True,require_final_values=True,emit=events.append)
+                        self.assertTrue(result["completed"])
+                        self.assertEqual(result["steps"],0)
+                    else:
+                        with self.assertRaisesRegex(SafeStop,"readback"):
+                            run_goal(*args,authorize=True,require_final_values=True,emit=events.append)
+                    self.assertEqual([c.args[0] for c in recognize.call_args_list],[good,native])
+                self.assertTrue(any("two-fresh-source-ocr" in e for e in events))
+                device.act.assert_not_called()
+
+    def test_raw_words_keep_low_confidence_and_duplicate_rows(self):
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from pocket_dive import Frame
+        from autonomous import recognize_with_words,state_readback_from_words
+        video=Frame(300,600,bytes(300*600*3))
+        native=Frame(300,600,bytes([1])+video.rgb[1:])
+        def word(text,x,y,confidence=95):
+            return {"text":text,"box":[x,y,30,22],"confidence":confidence}
+        good=[word("SUMMARY",100,80),word("Accent",50,220),word("=",100,220),word("Coral",150,220)]
+        low=[dict(w,confidence=55) if w["text"]=="=" else w for w in good]
+        duplicate=good+[word("Accent",50,330),word("=",100,330),word("Coral",150,330)]
+        class Source:
+            seq=0
+            def next(self,since,seconds):
+                self.seq+=1
+                return self.seq,time.monotonic(),video
+        for raw in (low,duplicate):
+            for both in ((good,raw),(raw,good)):
+                with self.subTest(both=both):
+                    device=SimpleNamespace(assert_foreground=Mock(),screenshot=Mock(return_value=native),act=Mock())
+                    planner=LocalPlanner("http://127.0.0.1:8080","unused")
+                    with patch("autonomous.ocr",side_effect=both) as recognize,patch("autonomous.codec_agrees",return_value=True):
+                        with self.assertRaisesRegex(SafeStop,"readback"):
+                            run_goal(device,Source(),planner,"Accent = Coral; finish at SUMMARY","eng",5,20,
+                                     authorize=True,require_final_values=True,emit=lambda x:None)
+                        self.assertEqual([c.args[0] for c in recognize.call_args_list],[video,native])
+                    device.act.assert_not_called()

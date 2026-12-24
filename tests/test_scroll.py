@@ -60,7 +60,8 @@ class ScrollTest(unittest.TestCase):
     def run_phone(self,phone,allow=True,budget=10):
         p=self.planner()
         with patch("autonomous.candidates",side_effect=lambda f,l:phone.pages[f]), \
-             patch("autonomous.state_readback_candidates",side_effect=lambda f,l:phone.pages[f]), \
+             patch("autonomous.recognize_with_words",side_effect=lambda f,l:(phone.pages[f],phone.pages[f])), \
+             patch("autonomous.state_readback_from_words",side_effect=lambda f,words:words), \
              patch("autonomous.codec_agrees",side_effect=lambda a,b:a==b), \
              patch("autonomous.check_lossless_target"), \
              patch.object(p,"_call",side_effect=AssertionError("network fallback")):
@@ -107,6 +108,7 @@ class ScrollTest(unittest.TestCase):
         p=self.planner()
         source=NativeSource(phone); source.verification_seconds=.02
         with patch("autonomous.candidates",return_value=phone.pages[0]), \
+             patch("autonomous.recognize_with_words",return_value=(phone.pages[0],phone.pages[0])), \
              patch("autonomous.codec_agrees",return_value=True):
             with self.assertRaisesRegex(SafeStop,"not retried"):
                 run_goal(phone,source,p,"Accent = Coral; finish at SUMMARY","eng",10,20,
