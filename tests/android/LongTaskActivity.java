@@ -1,5 +1,6 @@
 package com.example.pocketdive;
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
@@ -20,6 +21,8 @@ public final class LongTaskActivity extends Activity {
     private int index, wrong;
     private String nonce;
     private LinearLayout root;
+    private SharedPreferences persisted;
+    private int touches;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -32,6 +35,26 @@ public final class LongTaskActivity extends Activity {
             pages = new JSONArray(new String(Base64.decode(getIntent().getStringExtra("pages"), Base64.DEFAULT), "UTF-8"));
             if (pages.length()<1 || pages.length()>40) throw new IllegalArgumentException();
         } catch (Exception e) { finish(); return; }
+        String mode=getIntent().getStringExtra("stateful");
+        if ("start".equals(mode) || "reopen".equals(mode)) {
+            persisted=getSharedPreferences("pocket-state-"+nonce,MODE_PRIVATE);
+            try {
+                if ("start".equals(mode)) {
+                    SharedPreferences.Editor editor=persisted.edit().clear().putString("Language","English")
+                        .putInt("_touches",0).putInt("_wrong",0);
+                    for(int i=0;i<pages.length();i++) {
+                        JSONObject page=pages.getJSONObject(i);
+                        editor.putString(page.getString("title"),page.getString("initial"));
+                    }
+                    if(!editor.commit()) throw new IllegalStateException("initial state write failed");
+                    skipSatisfied();
+                } else {
+                    if(!persisted.contains("_touches")) throw new IllegalStateException("missing persisted state");
+                    touches=persisted.getInt("_touches",0); wrong=persisted.getInt("_wrong",0);
+                    index=pages.length();
+                }
+            } catch(Exception e) { finish(); return; }
+        }
         root = new LinearLayout(this) {
             @Override protected void onDraw(Canvas canvas) {
                 super.onDraw(canvas);
@@ -53,9 +76,18 @@ public final class LongTaskActivity extends Activity {
         return t;
     }
 
+    private void skipSatisfied() throws Exception {
+        while(index<pages.length()) {
+            JSONObject page=pages.getJSONObject(index);
+            if(!page.getString("correct").equals(persisted.getString(page.getString("title"),""))) break;
+            index++;
+        }
+    }
+
     private void receipt(int size) {
-        TextView label=label("TOUCHES "+index+" WRONG "+wrong,size);
-        label.setContentDescription("RECEIPT "+nonce+" TOUCHES "+index+" WRONG "+wrong);
+        int count=persisted==null?index:touches;
+        TextView label=label("TOUCHES "+count+" WRONG "+wrong,size);
+        label.setContentDescription("RECEIPT "+nonce+" TOUCHES "+count+" WRONG "+wrong);
     }
 
     private void render() {
@@ -63,6 +95,13 @@ public final class LongTaskActivity extends Activity {
         try {
             if(index==pages.length()) {
                 label("SUMMARY",38);
+                if(persisted!=null) {
+                    for(int i=0;i<pages.length();i++) {
+                        String title=pages.getJSONObject(i).getString("title");
+                        label(title+" = "+persisted.getString(title,"MISSING"),26);
+                    }
+                    label("Language = "+persisted.getString("Language","MISSING"),26);
+                }
                 receipt(22);
                 return;
             }
@@ -79,6 +118,13 @@ public final class LongTaskActivity extends Activity {
                 b.setOnClickListener(v -> {
                     if(!option.equals(page.optString("correct"))) wrong++;
                     index++;
+                    if(persisted!=null) {
+                        touches++;
+                        SharedPreferences.Editor editor=persisted.edit().putInt("_touches",touches).putInt("_wrong",wrong);
+                        if(!page.optBoolean("fail_write",false)) editor.putString(page.optString("title"),option);
+                        if(!editor.commit()) throw new IllegalStateException("state write failed");
+                        try { skipSatisfied(); } catch(Exception e) { throw new IllegalStateException(e); }
+                    }
                     Log.i("PocketDiveTask","RECEIPT "+nonce+" touches="+index+" wrong="+wrong);
                     render();
                 });

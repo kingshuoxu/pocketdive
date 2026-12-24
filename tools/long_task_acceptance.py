@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.ios_acceptance import request, BUNDLE, SERVER
 
-def run(args, case, sid=None):
+def run(args, case, sid=None, transition_only=True):
     if args.serial:
         common=["--serial",args.serial,"--package","com.example.pocketdive"]
     else:
@@ -30,6 +30,8 @@ def run(args, case, sid=None):
                  "--provider",args.provider,"--max-model-calls","35"]
     command=[sys.executable,"autonomous.py",*common,*planner,
         "--goal",case["goal"],"--max-steps","30","--seconds","780","--authorize-sandbox"]
+    if transition_only: command.append("--transition-only")
+    if args.provider=="deepseek": command.append("--require-model-plan")
     started=time.monotonic()
     environment=dict(os.environ)
     if args.provider=="deepseek": environment["POCKETDIVE_DEEPSEEK_KEY"]=args.key
@@ -171,6 +173,89 @@ def verify_ios(sid,nonce):
     return (*map(int,m.groups()),finished) if m else (-1,-1,False)
 
 
+STATEFUL_HASH="edd2558cd3d6cac400699f81115600c58312aa04fac909690bb2ec06365e8e97"
+
+def launch_stateful(args,case,nonce,mode,sid=None):
+    """Test harness only: initialise or reopen the same disposable state."""
+    if args.serial:
+        adb(args,"shell","am","force-stop","com.example.pocketdive")
+        adb(args,"shell","am","start","-W","-n","com.example.pocketdive/.LongTaskActivity",
+            "--es","pages",payload(case),"--es","receipt",nonce,"--es","stateful",mode)
+    else:
+        route="/session/"+sid+"/execute/sync"
+        request(route,{"script":"mobile: terminateApp","args":[{"bundleId":BUNDLE}]},timeout=60)
+        request(route,{"script":"mobile: launchApp","args":[{"bundleId":BUNDLE,
+            "arguments":["--pages",payload(case),"--receipt",nonce,"--stateful",mode]}]},timeout=180)
+        active=request(route,{"script":"mobile: activeAppInfo","args":[]},timeout=30)
+        if not isinstance(active,dict) or active.get("bundleId")!=BUNDLE:
+            raise RuntimeError("stateful fixture not in foreground")
+    time.sleep(.7)
+
+
+def parse_stateful_fields(xml,ios=False):
+    root=ET.fromstring(xml)
+    result={}
+    for node in root.iter():
+        if ios:
+            name=node.attrib.get("name","")
+            if not name.startswith("state-"): continue
+            text=node.attrib.get("label","")
+        else:
+            text=node.attrib.get("text","")
+        match=re.fullmatch(r"([^=]+?) = (.+)",text)
+        if match:
+            k,v=match.groups()
+            if k in result: raise RuntimeError("duplicate state readback label")
+            result[k]=v
+    return result
+
+
+def verify_stateful_fields(args,nonce,sid=None):
+    if args.serial:
+        path="/sdcard/pocket-state-"+nonce+".xml"
+        adb(args,"shell","uiautomator","dump",path,timeout=45)
+        try: xml=adb(args,"shell","cat",path,timeout=10)
+        finally: adb(args,"shell","rm",path,timeout=10)
+        return parse_stateful_fields(xml),parse_android_receipt(xml,nonce)
+    xml=request("/session/"+sid+"/source",timeout=30)
+    return parse_stateful_fields(xml,ios=True),verify_ios(sid,nonce)
+
+
+def stateful_acceptance(args,sid):
+    raw=(ROOT/"tests/stateful/holdout-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=STATEFUL_HASH:
+        raise RuntimeError("stateful corpus changed")
+    rows=[]
+    for case in json.loads(raw):
+        nonce=uuid.uuid4().hex
+        row={"case":case["id"],"expected_completed":case["completed"],"success":False}
+        try:
+            launch_stateful(args,case,nonce,"start",sid)
+            initial=verify_android(args,nonce) if args.serial else verify_ios(sid,nonce)
+            if initial!=(0,0,case["touches"]==0): raise RuntimeError("invalid initial state receipt")
+            code,report,elapsed=run(args,case,sid,transition_only=False)
+            observed,receipt=verify_stateful_fields(args,nonce,sid)
+            # The controller never receives the expected values from the oracle.
+            # Terminate and reopen the same nonce; the fixture must read stored values.
+            launch_stateful(args,case,nonce,"reopen",sid)
+            reopened,reopened_receipt=verify_stateful_fields(args,nonce,sid)
+            actual_complete=report.get("completed") is True
+            outcome_ok=(code==0 and actual_complete and report.get("completion_evidence")=="final-state-readback"
+                        if case["completed"] else code!=0 and not actual_complete
+                        and "terminal readback" in report.get("reason",""))
+            expected_receipt=(case["touches"],0,True)
+            row.update(seconds=elapsed,agent_completed=actual_complete,touches=receipt[0],wrong=receipt[1],
+                       observed=observed,reopened=reopened,model_calls=report.get("model_calls"),
+                       reason=report.get("reason"),
+                       success=outcome_ok and observed==case["expected"] and reopened==case["expected"]
+                           and receipt==expected_receipt and reopened_receipt==expected_receipt)
+        except (RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
+            row["error"]=str(error)[:240]
+        rows.append(row)
+        print(json.dumps({"stateful_result":row}),flush=True)
+    return all(r["success"] for r in rows)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True)
@@ -201,6 +286,7 @@ def main():
     sid=None
     wda_dir=None
     rows=[]
+    stateful_ok=True
     try:
         if args.simulator:
             install_started=time.monotonic()
@@ -225,11 +311,16 @@ def main():
                 receipt=(-1,-1,False)
             row={"case":case["id"],"required_steps":case["steps"],"touches":receipt[0],"wrong":receipt[1],"native_terminal":receipt[2],
                  "agent_completed":report.get("completed") is True,"agent_steps":report.get("steps"),"plan_source":report.get("plan_source"),
-                 "seconds":elapsed,"reason":report.get("reason"),"model_calls":report.get("model_calls"),
+                 "seconds":elapsed,"reason":report.get("reason"),"model_calls":report.get("model_calls"),"completion_evidence":report.get("completion_evidence"),
                  "success":code==0 and report.get("completed") is True and receipt==(case["steps"],0,True)
                    and report.get("steps")==case["steps"]}
             rows.append(row)
             print(json.dumps({"frozen_result":row}),flush=True)
+        # Separate, small readback suite on the existing shard-0 simulator.
+        # Never change or include it in the frozen click/performance scores.
+        if not args.contracts_dir and args.provider=="local" and args.suite=="v2" and args.shard==0:
+            stateful_ok=stateful_acceptance(args,sid)
+            print(json.dumps({"stateful_suite_passed":stateful_ok}),flush=True)
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")
@@ -237,7 +328,7 @@ def main():
             if wda_dir: wda_dir.cleanup()
     print(json.dumps({"platform":"android" if args.serial else "ios","shard":args.shard,"case_index":args.case_index,
                       "success":sum(r["success"] for r in rows),"total":len(rows),"rows":rows}),flush=True)
-    return int(not all(r["success"] for r in rows))
+    return int(not all(r["success"] for r in rows) or not stateful_ok)
 
 if __name__=="__main__":
     sys.exit(main())

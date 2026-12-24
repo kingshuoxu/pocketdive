@@ -4,6 +4,8 @@ struct Page: Decodable {
     let title: String
     let options: [String]
     let correct: String
+    let initial: String?
+    let fail_write: Bool?
 }
 
 @main
@@ -15,6 +17,8 @@ final class LongTask: UIResponder, UIApplicationDelegate {
     private var nonce = ""
     private var index = 0
     private var wrong = 0
+    private var persisted: UserDefaults?
+    private var touches = 0
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
@@ -27,6 +31,25 @@ final class LongTask: UIResponder, UIApplicationDelegate {
         nonce = args[receiptFlag+1]
         guard nonce.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return false }
         pages = decoded
+        if let modeFlag = args.firstIndex(of: "--stateful"), args.count > modeFlag + 1 {
+            let mode = args[modeFlag+1]
+            guard let store = UserDefaults(suiteName: "pocket-state-"+nonce) else { return false }
+            persisted = store
+            if mode == "start" {
+                store.removePersistentDomain(forName: "pocket-state-"+nonce)
+                store.set("English",forKey:"Language")
+                store.set(0,forKey:"_touches"); store.set(0,forKey:"_wrong")
+                for page in pages {
+                    guard let initial = page.initial else { return false }
+                    store.set(initial,forKey:page.title)
+                }
+                skipSatisfied()
+            } else if mode == "reopen" {
+                guard store.object(forKey:"_touches") != nil else { return false }
+                touches = store.integer(forKey:"_touches"); wrong = store.integer(forKey:"_wrong")
+                index = pages.count
+            } else { return false }
+        }
         controller.view.backgroundColor = .white
         controller.overrideUserInterfaceStyle = .light
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -59,11 +82,24 @@ final class LongTask: UIResponder, UIApplicationDelegate {
         stack.addArrangedSubview(l)
     }
 
+    private func skipSatisfied() {
+        guard let store = persisted else { return }
+        while index < pages.count && store.string(forKey:pages[index].title) == pages[index].correct {
+            index += 1
+        }
+    }
+
     private func render() {
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         if index == pages.count {
             label("SUMMARY",38,"task-heading")
-            label("TOUCHES \(index) WRONG \(wrong)",22,"task-receipt-"+nonce)
+            if let store = persisted {
+                for page in pages {
+                    label(page.title+" = "+(store.string(forKey:page.title) ?? "MISSING"),26,"state-"+page.title)
+                }
+                label("Language = "+(store.string(forKey:"Language") ?? "MISSING"),26,"state-Language")
+            }
+            label("TOUCHES \(persisted == nil ? index : touches) WRONG \(wrong)",22,"task-receipt-"+nonce)
             return
         }
         let page = pages[index]
@@ -78,10 +114,17 @@ final class LongTask: UIResponder, UIApplicationDelegate {
                 guard let self = self else { return }
                 if option != page.correct { self.wrong += 1 }
                 self.index += 1
+                if let store = self.persisted {
+                    self.touches += 1
+                    store.set(self.touches,forKey:"_touches")
+                    store.set(self.wrong,forKey:"_wrong")
+                    if page.fail_write != true { store.set(option,forKey:page.title) }
+                    self.skipSatisfied()
+                }
                 self.render()
             },for: .touchUpInside)
             stack.addArrangedSubview(button)
         }
-        label("TOUCHES \(index) WRONG \(wrong)",22,"task-receipt-"+nonce)
+        label("TOUCHES \(persisted == nil ? index : touches) WRONG \(wrong)",22,"task-receipt-"+nonce)
     }
 }

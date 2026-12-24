@@ -13,7 +13,7 @@ With a local OpenAI-compatible planner:
 ```sh
 python autonomous.py --serial emulator-5554 --package com.example.pocketdive \
     --planner-model local-qwen --goal 'Set Theme to Solar; finish on SUMMARY' \
-    --authorize-sandbox
+    --authorize-sandbox --transition-only
 ```
 
 On iOS, specify an existing authorized local Appium session using
@@ -34,9 +34,15 @@ checks, checks that screen again, then dispatches once. The next state must be
 different, the prior target must disappear, and the stream and PNG must agree.
 Pre-gesture races re-observe within a small bound; unknown dispatch never
 retries. A terminal label must be stated in the goal or supplied as an explicit
-success predicate, and observed again on native capture. This proves the
-visible predicate, not arbitrary semantic truth; simulator fixtures also
-independently check all selected settings.
+success predicate, and observed again on native capture. The standard CLI
+also requires the terminal screen to show each requested literal field/value
+once, on both fresh sources at agreeing locations. An already-correct
+terminal state can complete with zero gestures. A navigation transition or
+successful tap alone is not proof of a write. This is visible read-back, not
+proof of arbitrary semantic truth or durability. The examples explicitly use
+`--transition-only` for the original synthetic click/performance benchmark
+whose summary exposes touch receipts but not field values; do not use that
+mode as evidence of persisted state.
 
 The default Android video backend uses successive limited screenrecord
 segments, restarted at safe boundaries when needed. iOS uses the same
@@ -117,7 +123,7 @@ export POCKETDIVE_MODEL_API_KEY
 python autonomous.py --serial emulator-5554 --package com.example.pocketdive \
     --provider openai-compatible --planner-url https://YOUR_PROVIDER/v1 \
     --planner-model YOUR_TEXT_MODEL --goal 'Set Theme to Solar; finish on SUMMARY' \
-    --authorize-sandbox
+    --authorize-sandbox --transition-only
 unset POCKETDIVE_MODEL_API_KEY
 ```
 
@@ -163,3 +169,16 @@ executor will not contact a model and stops if OCR cannot uniquely resolve the
 current criterion. This is appropriate for portable bounded configuration
 plans, not arbitrary visual navigation. The private DeepSeek plan experiment
 and frozen artifacts are described in [the synthetic trial](../tests/long/deepseek-v2/README.md).
+
+### Stateful read-back acceptance
+
+A separate frozen three-case fixture mode uses actual Android SharedPreferences
+or iOS UserDefaults with a unique nonce. It tests successful write and reopen,
+a correct tap whose write is deliberately suppressed, and an already-satisfied
+goal with zero touches. UI read-back reports stored fields; the harness checks
+the same nonce, touch receipt and exact expected value map (including an
+unrelated Language field) after terminating and reopening the app. The
+fixture-only expected outcomes are never supplied to the planner. Test
+controls are included separately from the old timing suite, and the expected
+refusal is not a completed positive task. Local OCR/loopback tests are not
+device acceptance; real simulator run results must be inspected separately.
