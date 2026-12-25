@@ -102,7 +102,8 @@ def prebuild_wda(simulator,project,derived):
     subprocess.run(["xcodebuild","build-for-testing","-project",str(project),
                     "-derivedDataPath",str(derived),"-scheme","WebDriverAgentRunner",
                     "-destination","platform=iOS Simulator,id="+simulator,
-                    "-parallel-testing-enabled","NO","CODE_SIGNING_ALLOWED=NO"],
+                    "-parallel-testing-enabled","NO","CODE_SIGNING_ALLOWED=NO",
+                    "RUN_CLANG_STATIC_ANALYZER=NO"],
                    check=True,timeout=480)
     products=Path(derived)/"Build"/"Products"
     xctestruns=list(products.glob("*.xctestrun"))
@@ -139,7 +140,10 @@ def connect_ios_wda(simulator,derived,mode="preinstalled"):
                      "appium:usePrebuiltWDA":True,"appium:wdaStartupRetries":1})
     print(json.dumps({"ios_startup":"wda_launch_started","mode":mode}),flush=True)
     try:
-        response=request("/session",{"capabilities":{"alwaysMatch":caps}},timeout=430)
+        # Last live runner established its one WDA session after the old
+        # 430s transport deadline. Account for install / simulator startup
+        # outside the 360s inner poll, without issuing another POST.
+        response=request("/session",{"capabilities":{"alwaysMatch":caps}},timeout=540)
         sid=response.get("sessionId") if isinstance(response,dict) else None
         if not isinstance(sid,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",sid):
             raise RuntimeError("WDA session response missing valid session ID")
@@ -792,8 +796,15 @@ def cross_app_acceptance(args,sid):
                      "--authorize-sandbox","--max-steps","16","--seconds","420"]
             run_result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=470)
             report=json.loads(run_result.stdout.splitlines()[-1])
+            for line in run_result.stdout.splitlines()[:-1]:
+                if line.startswith('{"ios_handoff":'): print(line,flush=True)
             last=ids[case["order"][1 if case["switches"] else 0]]
             final_device=Android(args.serial,last) if args.serial else IOSTestDevice(SERVER,sid,last)
+            # Record the exact controller outcome even if final foreground
+            # confirmation or the independent reopened-value oracle fails.
+            row.update(completed=report.get("completed"),reason=report.get("reason"),
+                       apps=report.get("completed_apps"),switches=report.get("switches"),
+                       switch_attempts=report.get("switch_attempts"),agent_seconds=report.get("seconds"))
             final_device.assert_foreground()
             actual={}
             counts={}
@@ -857,6 +868,8 @@ def foreground_recovery_acceptance(args,sid):
             if receipt!=(0,0,False): raise RuntimeError("invalid recovery fixture")
             def inject(message):
                 event=json.loads(message)
+                if "recovery_geometry" in event or "foreground_recovery_settling" in event:
+                    print(message,flush=True)
                 if "proposal" in event: proposals.append(event["step"])
                 step=event.get("verified_step")
                 if step not in case["interrupt_after"]: return

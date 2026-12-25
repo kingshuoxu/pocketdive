@@ -56,19 +56,53 @@ class CrossAppTests(unittest.TestCase):
         a=IOSTestDevice("http://127.0.0.1:4723","test",c.IOS_FIXTURE)
         b=IOSTestDevice("http://127.0.0.1:4723","test",c.IOS_SECONDARY)
         a.assert_foreground=Mock(); b.assert_foreground=Mock()
-        b.request=Mock(side_effect=[3,None,4])
+        current={"bundleId":a.bundle,"pid":123}
+        target={"bundleId":b.bundle,"pid":456}
+        b.request=Mock(side_effect=[3,current,None,4,target])
         c.activate_prepared_app(a,b,time.monotonic()+60)
         self.assertEqual([call.args[1]["script"] for call in b.request.call_args_list],
-                         ["mobile: queryAppState","mobile: activateApp","mobile: queryAppState"])
+                         ["mobile: queryAppState","mobile: activeAppInfo","mobile: activateApp",
+                          "mobile: queryAppState","mobile: activeAppInfo"])
         b.assert_foreground.assert_called_once()
-        b.request=Mock(side_effect=[3,TimeoutError()])
+        b.request=Mock(side_effect=[3,current,TimeoutError()])
         with self.assertRaises(TimeoutError):
             c.activate_prepared_app(a,b,time.monotonic()+60)
-        self.assertEqual(b.request.call_count,2)
-        b.request=Mock(return_value=1)
-        with self.assertRaises(autonomous.SafeStop):
+        self.assertEqual(b.request.call_count,3)
+        for state in (0,1,None,True,"3"):
+            b.request=Mock(side_effect=[state,current])
+            with self.assertRaises(autonomous.SafeStop):
+                c.activate_prepared_app(a,b,time.monotonic()+60)
+            self.assertEqual(b.request.call_count,2)
+
+    def test_ios_handoff_waits_only_on_known_lifecycle_without_reactivation(self):
+        a=IOSTestDevice("http://127.0.0.1:4723","test",c.IOS_FIXTURE)
+        b=IOSTestDevice("http://127.0.0.1:4723","test",c.IOS_SECONDARY)
+        a.assert_foreground=Mock(); b.assert_foreground=Mock()
+        here={"bundleId":a.bundle}; there={"bundleId":b.bundle}
+        b.request=Mock(side_effect=[4,here,3,here,None,3,here,4,there])
+        with patch("cross_app.time.sleep"):
             c.activate_prepared_app(a,b,time.monotonic()+60)
-        self.assertEqual(b.request.call_count,1)
+        commands=[call.args[1]["script"] for call in b.request.call_args_list]
+        self.assertEqual(commands.count("mobile: activateApp"),1)
+        self.assertEqual(commands.count("mobile: queryAppState"),4)
+        for replies in ([4,there],[3,{"bundleId":"other.app"}],[4,here]*4,
+                        [3,here,None,1,there],[3,here,None,4,{"bundleId":"other.app"}]):
+            b.request=Mock(side_effect=replies)
+            with patch("cross_app.time.sleep"),self.assertRaises(autonomous.SafeStop):
+                c.activate_prepared_app(a,b,time.monotonic()+60)
+            commands=[call.args[1]["script"] for call in b.request.call_args_list]
+            self.assertLessEqual(commands.count("mobile: activateApp"),1)
+            if len(replies)<5: self.assertNotIn("mobile: activateApp",commands)
+
+    def test_android_geometry_diagnostic_has_no_raw_text_and_does_not_authorize(self):
+        xml='<hierarchy><node package="fixture" class="Button" text="secret-literal" clickable="true" bounds="[0,0][40,50]"/><node package="other" text="outside"/></hierarchy>'
+        a=c.android_tree_geometry(xml,"fixture")
+        b=c.android_tree_geometry(xml.replace("[0,0][40,50]","[0,5][40,65]"),"fixture")
+        self.assertEqual(a["semantics_sha256"],b["semantics_sha256"])
+        self.assertNotEqual(a["nodes"],b["nodes"])
+        self.assertNotIn("secret-literal",json.dumps(a))
+        self.assertNotIn("outside",json.dumps(a))
+        self.assertNotEqual(a["semantics_sha256"],c.android_tree_geometry(xml.replace("secret-literal","other"),"fixture")["semantics_sha256"])
 
     def args(self,goal=None):
         return SimpleNamespace(goal=goal or "In Atlas: set Theme to Dark; finish on Summary; then in Beacon: set Theme to Light; finish on Summary",

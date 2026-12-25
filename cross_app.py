@@ -5,6 +5,8 @@ Both complete explicit setting contracts are validated before any input.
 """
 from dataclasses import dataclass
 import re
+import hashlib
+import json
 import subprocess
 import time
 import uuid
@@ -63,6 +65,50 @@ class ExplicitPlanner(ContractPlanner):
         self.completed.clear()
 
 
+def ios_handoff_observation(current,target,phase,deadline):
+    """Read-only lifecycle trace for the two authorized simulator apps.
+
+    Unknown, terminated and malformed state never grant a switch. A stale
+    foreground enum can only be waited on while the expected incumbent is
+    independently confirmed. Do not log non-fixture bundle identifiers.
+    """
+    def rpc(script,args):
+        remaining=deadline-time.monotonic()
+        if remaining<=0: raise SafeStop("cross-app deadline during lifecycle observation")
+        return target.request("/execute/sync",{"script":"mobile: "+script,"args":args},
+                              timeout=min(30,remaining))
+    state=rpc("queryAppState",[{"bundleId":target.bundle}])
+    info=rpc("activeAppInfo",[])
+    active=info.get("bundleId") if isinstance(info,dict) else None
+    pid=info.get("pid") if isinstance(info,dict) else None
+    active_role="current" if active==current.bundle else "target" if active==target.bundle else "other-or-unknown"
+    print(json.dumps({"ios_handoff":{"phase":phase,"target_state":state if type(state) is int else None,
+                                    "state_type":type(state).__name__,"active":active_role,
+                                    "pid":pid if type(pid) is int else None}}),flush=True)
+    if type(state) is not int or state not in (2,3,4) or active_role=="other-or-unknown":
+        raise SafeStop("iOS handoff lifecycle unknown or stopped")
+    return state,active_role
+
+
+def wait_ios_handoff(current,target,phase,deadline):
+    end=min(deadline,time.monotonic()+30)
+    for _ in range(4):
+        state,active=ios_handoff_observation(current,target,phase,end)
+        if phase=="before":
+            if active!="current":
+                raise SafeStop("iOS incumbent foreground changed before activation")
+            if state in (2,3):
+                return
+        elif active=="target" and state==4:
+            return
+        # Only repeat read-only observations of the two known apps. A
+        # successful activation is never replayed and a stopped/unknown app
+        # never becomes eligible merely because the deadline has not passed.
+        if time.monotonic()>=end: break
+        time.sleep(.35)
+    raise SafeStop("iOS handoff lifecycle did not settle; no new gesture")
+
+
 def activate_prepared_app(current,target,deadline):
     """One explicit switch to a previously started allowlisted fixture.
 
@@ -87,9 +133,7 @@ def activate_prepared_app(current,target,deadline):
     else:
         if current.base!=target.base:
             raise SafeStop("cross-app session mismatch")
-        state=target.request("/execute/sync",{"script":"mobile: queryAppState","args":[{"bundleId":target_id}]},timeout=30)
-        if type(state) is not int or state not in (2,3):
-            raise SafeStop("target app is not backgrounded")
+        wait_ios_handoff(current,target,"before",deadline)
     current.assert_foreground()
     if time.monotonic()>=deadline:
         raise SafeStop("cross-app deadline before activation")
@@ -100,14 +144,30 @@ def activate_prepared_app(current,target,deadline):
             raise SafeStop("Android activation not confirmed")
     else:
         target.request("/execute/sync",{"script":"mobile: activateApp","args":[{"bundleId":target_id}]},timeout=90)
-        if target.request("/execute/sync",{"script":"mobile: queryAppState","args":[{"bundleId":target_id}]},timeout=30)!=4:
-            raise SafeStop("iOS activation not confirmed")
+        wait_ios_handoff(current,target,"after",deadline)
     target.assert_foreground()
     if time.monotonic()>=deadline:
         raise SafeStop("cross-app deadline after activation")
 
 
-def native_receipt(device):
+def android_tree_geometry(xml,package):
+    """Only fixture-native geometry and a semantic digest; no screen content."""
+    root=ET.fromstring(xml)
+    rows=[]
+    semantic=[]
+    for node in root.iter("node"):
+        if node.attrib.get("package")!=package: continue
+        attrs=node.attrib
+        bounds=attrs.get("bounds","")
+        match=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",bounds)
+        rows.append({"class":attrs.get("class"),"bounds":list(map(int,match.groups())) if match else None,
+                     "focus":attrs.get("focused"),"clickable":attrs.get("clickable")})
+        semantic.append({k:v for k,v in attrs.items() if k not in ("bounds","focused","selected","index")})
+    return {"nodes":rows[:60],"count":len(rows),
+            "semantics_sha256":hashlib.sha256(json.dumps(semantic,sort_keys=True).encode()).hexdigest()}
+
+
+def native_receipt(device,*,geometry=None):
     """Read only the current disposable app's native identity and counters."""
     device.assert_foreground()
     if isinstance(device,Android):
@@ -115,6 +175,8 @@ def native_receipt(device):
         device.shell("uiautomator","dump",path,timeout=45)
         try: xml=device.shell("cat",path,timeout=10)
         finally: device.shell("rm",path,timeout=10)
+        if geometry is not None:
+            geometry.update(android_tree_geometry(xml,device.package))
         rows=[re.fullmatch(r"RECEIPT ([a-f0-9]{32}) TOUCHES (\d+) WRONG (\d+)",
                            n.attrib.get("content-desc","")) for n in ET.fromstring(xml).iter()
               if n.attrib.get("package")==device.package]

@@ -76,11 +76,14 @@ class ForegroundRecovery:
         self.settle_observations=0
         self.settle_mismatches={"native_pixels":0,"codec":0}
         self.last_pixel_change=None
+        self.checkpoint_geometry=None
+        self.return_geometry=None
 
     def record(self,step,native,video_items,native_items,deadline):
         # Called only after normal independent transition verification, never
         # from an uncertain dispatch or post-input exception.
-        receipt=native_receipt(self.device)
+        geometry={} if isinstance(self.device,Android) else None
+        receipt=(native_receipt(self.device,geometry=geometry) if geometry is not None else native_receipt(self.device))
         if receipt!=(self.nonce,step,0):
             raise SafeStop("verified checkpoint native receipt mismatch")
         if self.device.screenshot()!=native or time.monotonic()>=deadline:
@@ -88,6 +91,7 @@ class ForegroundRecovery:
         v,n=signature(video_items),signature(native_items)
         if not v or not n: raise SafeStop("verified checkpoint has no stable labels")
         self.checkpoint=Checkpoint(receipt,native,v,n)
+        self.checkpoint_geometry=geometry
         self.verified_steps=step
 
     def before_observe(self,source,deadline):
@@ -108,8 +112,14 @@ class ForegroundRecovery:
         self.attempts+=1
         activate_prepared_app(self.other,self.device,deadline)
         cp=self.checkpoint
-        if native_receipt(self.device)!=cp.receipt:
+        geometry={} if isinstance(self.device,Android) else None
+        receipt=(native_receipt(self.device,geometry=geometry) if geometry is not None else native_receipt(self.device))
+        if receipt!=cp.receipt:
             raise SafeStop("recovery receipt changed; no new gesture")
+        self.return_geometry=geometry
+        if geometry is not None:
+            self.emit(json.dumps({"recovery_geometry":{"checkpoint":self.checkpoint_geometry,
+                                                        "returned":geometry,"frame_shape":[cp.native.width,cp.native.height]}}))
         source.open()
         # Returning from the other app can expose transient compositor frames
         # or old video pixels. Wait for exactly the OLD verified full native
@@ -194,5 +204,7 @@ def execute_recovery(args,emit=print):
             "settle_observations":controller.settle_observations if controller else 0,
             "settle_mismatches":controller.settle_mismatches if controller else {},
             "last_pixel_change":controller.last_pixel_change if controller else None,
+            "checkpoint_geometry":controller.checkpoint_geometry if controller else None,
+            "return_geometry":controller.return_geometry if controller else None,
             "model_calls":0,"vision_calls":0,"capture":"video",
             "seconds":round(time.monotonic()-started,2)}

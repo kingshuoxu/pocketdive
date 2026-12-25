@@ -421,6 +421,7 @@ class AgentTest(unittest.TestCase):
                 prebuild_wda("sim",project,derived)
             cmd=compiler.call_args.args[0]
             self.assertIn("build-for-testing",cmd)
+            self.assertIn("RUN_CLANG_STATIC_ANALYZER=NO",cmd)
             self.assertNotIn("test-without-building",cmd)
             self.assertIn("platform=iOS Simulator,id=sim",cmd)
             with patch("tools.long_task_acceptance.request",return_value={"sessionId":"sid"}) as req:
@@ -454,6 +455,7 @@ class AgentTest(unittest.TestCase):
                 self.assertNotIn("appium:usePrebuiltWDA",caps)
                 self.assertNotIn("appium:derivedDataPath",caps)
                 self.assertEqual(req.call_count,1)
+                self.assertEqual(req.call_args.kwargs["timeout"],540)
             for failure in (TimeoutError(),RuntimeError("failed"),{"sessionId":"bad/path"}):
                 with self.subTest(failure=failure), \
                      patch("tools.long_task_acceptance.request") as req, \
