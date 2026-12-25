@@ -282,6 +282,18 @@ def decode_png(png):
     return frame
 
 
+def exact_alternates(frame,alternate_frame,alternate_frames):
+    if alternate_frame is not None and alternate_frames:
+        raise ValueError("choose one alternate-frame argument")
+    if not isinstance(alternate_frames,tuple) or len(alternate_frames)>3:
+        raise ValueError("at most three corroborated alternate frames")
+    options=(alternate_frame,) if alternate_frame is not None else alternate_frames
+    if any(not isinstance(item,Frame) or (item.width,item.height)!=(frame.width,frame.height)
+           for item in options):
+        raise ValueError("alternate frame must match full native geometry")
+    return options
+
+
 class IOSTestDevice:
     """Reuse an explicitly selected Appium XCUITest session on loopback."""
     def __init__(self, server, session, bundle, input_timeout=8):
@@ -348,18 +360,13 @@ class IOSTestDevice:
         self.assert_foreground()
         return frame
 
-    def act(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None):
+    def act(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None, alternate_frames=()):
         validate_action(action)
         if action["action"] != "tap" and not (allow_swipe and action["action"]=="swipe"):
             raise ValueError("iOS prototype accepts only a reviewed single tap")
-        if alternate_frame is not None:
-            # Only the explicit, local-only native-form controller can
-            # supply a second independently observed caret state. Both are
-            # lossless full-frame references, never a mask or tolerance.
-            if (self.bundle!="com.example.pocketdive.iosfixture" or action["action"]!="tap"
-                or not isinstance(alternate_frame,Frame)
-                or (alternate_frame.width,alternate_frame.height)!=(frame.width,frame.height)):
-                raise ValueError("alternate frame is restricted to a matching text fixture tap")
+        alternatives=exact_alternates(frame,alternate_frame,alternate_frames)
+        if alternatives and (self.bundle!="com.example.pocketdive.iosfixture" or action["action"]!="tap"):
+            raise ValueError("alternate frame is restricted to a matching text fixture tap")
         rect=self.request("/window/rect")
         if not isinstance(rect,dict):
             raise ValueError("invalid iOS window geometry")
@@ -371,7 +378,7 @@ class IOSTestDevice:
         # screenshot() checks foreground both before and after capture.
         # The exact RGB recheck is the final freshness guard, not a cached frame.
         fresh_frame=self.screenshot()
-        if fresh_frame != frame and (alternate_frame is None or fresh_frame != alternate_frame):
+        if fresh_frame != frame and fresh_frame not in alternatives:
             raise InputFrameChanged("iOS screen changed immediately before input; nothing applied")
         if deadline is not None and time.monotonic()>=deadline:
             raise RuntimeError("task deadline reached before input")
@@ -392,8 +399,8 @@ class IOSTestDevice:
                 "parameters":{"pointerType":"touch"},"actions":moves}]},timeout=self.input_timeout)
         except (TimeoutError,OSError) as error:
             raise GestureDeliveryUnknown("iOS input did not return reliably; it will not be resent") from error
-        if alternate_frame is not None:
-            return fresh_frame==alternate_frame and fresh_frame!=frame
+        if alternatives:
+            return fresh_frame in alternatives and fresh_frame!=frame
 
 
 class Android:
@@ -431,15 +438,13 @@ class Android:
             raise RuntimeError("could not determine Android display size")
         return tuple(map(int, parsed[-1]))
 
-    def act(self, frame, action, *, deadline=None, require_exact=False, alternate_frame=None):
+    def act(self, frame, action, *, deadline=None, require_exact=False, alternate_frame=None, alternate_frames=()):
         validate_action(action)
         if action["action"] not in {"tap", "swipe"}:
             raise ValueError("no gesture requested")
-        if require_exact or alternate_frame is not None:
-            if (self.package!="com.example.pocketdive" or action["action"]!="tap"
-                or not require_exact or (alternate_frame is not None and
-                    (not isinstance(alternate_frame,Frame) or
-                     (alternate_frame.width,alternate_frame.height)!=(frame.width,frame.height)))):
+        alternatives=exact_alternates(frame,alternate_frame,alternate_frames)
+        if require_exact or alternatives:
+            if self.package!="com.example.pocketdive" or action["action"]!="tap" or not require_exact:
                 raise ValueError("exact alternate guard is restricted to a matching text fixture tap")
         width, height = self.dimensions()
         if width >= height or (width, height) != (frame.width, frame.height):
@@ -455,7 +460,7 @@ class Android:
         # independently observed frame, never a tolerance or a mask.
         if require_exact:
             fresh_frame=self.screenshot()
-            if fresh_frame!=frame and (alternate_frame is None or fresh_frame!=alternate_frame):
+            if fresh_frame!=frame and fresh_frame not in alternatives:
                 raise InputFrameChanged("Android screen changed immediately before input; nothing applied")
         else:
             self.assert_foreground()
@@ -473,8 +478,8 @@ class Android:
         else:
             if trace:
                 trace.mark("adb-input-returned")
-        if alternate_frame is not None:
-            return fresh_frame==alternate_frame and fresh_frame!=frame
+        if alternatives:
+            return fresh_frame in alternatives and fresh_frame!=frame
 
 
 def decoder(source, live):

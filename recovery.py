@@ -2,7 +2,9 @@
 
 Only the two disposable, prestarted simulator fixtures are eligible. A lost
 gesture response, unverified transition, unknown foreground, changed receipt,
-or changed screen is not a resumable checkpoint.
+or unexplained changed screen is not a resumable checkpoint. A verified
+Android framework inset reflow requires independent semantic/layout proof
+and a fresh exact current-frame guard, never stale gesture coordinates.
 """
 import subprocess
 import json
@@ -13,7 +15,8 @@ from types import SimpleNamespace
 from autonomous import (Android, IOSTestDevice, AndroidVideo, MjpegLatest, SafeStop,
                         compile_operator_goal, require_test_device, run_goal, fresh,
                         candidates, signature, codec_agrees)
-from cross_app import app_map, ExplicitPlanner, activate_prepared_app, native_receipt
+from cross_app import (app_map, ExplicitPlanner, activate_prepared_app, native_receipt,
+                       verified_status_inset_change)
 from pocket_dive import Frame
 
 
@@ -78,14 +81,33 @@ class ForegroundRecovery:
         self.last_pixel_change=None
         self.checkpoint_geometry=None
         self.return_geometry=None
+        self.recovery_evidence=None
+        self.phase="initial"
+        self.read_failures=0
+
+    def observe_receipt(self,deadline):
+        # Only read-only receipt collection is retried, and only for a known
+        # transient transport/command failure with the same foreground.
+        for attempt in range(2):
+            if time.monotonic()>=deadline: raise SafeStop("recovery receipt deadline")
+            geometry={} if isinstance(self.device,Android) else None
+            try:
+                value=(native_receipt(self.device,geometry=geometry) if geometry is not None else native_receipt(self.device))
+                return value,geometry
+            except (subprocess.TimeoutExpired,subprocess.CalledProcessError,TimeoutError):
+                self.read_failures+=1
+                if attempt: raise
+                self.device.assert_foreground()
+                time.sleep(.25)
 
     def record(self,step,native,video_items,native_items,deadline):
         # Called only after normal independent transition verification, never
         # from an uncertain dispatch or post-input exception.
-        geometry={} if isinstance(self.device,Android) else None
-        receipt=(native_receipt(self.device,geometry=geometry) if geometry is not None else native_receipt(self.device))
+        self.phase="checkpoint-receipt"
+        receipt,geometry=self.observe_receipt(deadline)
         if receipt!=(self.nonce,step,0):
             raise SafeStop("verified checkpoint native receipt mismatch")
+        self.phase="checkpoint-pixels"
         if self.device.screenshot()!=native or time.monotonic()>=deadline:
             raise SafeStop("verified checkpoint pixels or deadline changed")
         v,n=signature(video_items),signature(native_items)
@@ -93,6 +115,7 @@ class ForegroundRecovery:
         self.checkpoint=Checkpoint(receipt,native,v,n)
         self.checkpoint_geometry=geometry
         self.verified_steps=step
+        self.phase="verified-checkpoint"
 
     def before_observe(self,source,deadline):
         try:
@@ -110,10 +133,11 @@ class ForegroundRecovery:
         if time.monotonic()>=deadline:
             raise SafeStop("foreground recovery deadline")
         self.attempts+=1
+        self.phase="activate"
         activate_prepared_app(self.other,self.device,deadline)
         cp=self.checkpoint
-        geometry={} if isinstance(self.device,Android) else None
-        receipt=(native_receipt(self.device,geometry=geometry) if geometry is not None else native_receipt(self.device))
+        self.phase="returned-receipt"
+        receipt,geometry=self.observe_receipt(deadline)
         if receipt!=cp.receipt:
             raise SafeStop("recovery receipt changed; no new gesture")
         self.return_geometry=geometry
@@ -121,17 +145,19 @@ class ForegroundRecovery:
             self.emit(json.dumps({"recovery_geometry":{"checkpoint":self.checkpoint_geometry,
                                                         "returned":geometry,"frame_shape":[cp.native.width,cp.native.height]}}))
         source.open()
-        # Returning from the other app can expose transient compositor frames
-        # or old video pixels. Wait for exactly the OLD verified full native
-        # frame and independently corroborated fresh video; never rebase,
-        # ignore regions, mask pixels, or adopt a new reference. Only reads
-        # are repeated, and any changed receipt or foreground stops immediately.
+        # Reacquire the old full frame or prove a narrowly scoped framework
+        # status inset reflow against the complete saved native tree.
+        # No coordinates are restored, no masks or pixel similarity threshold.
+        self.phase="settling"
+        reflow=False
         settle_end=min(deadline,time.monotonic()+(45 if isinstance(self.device,IOSTestDevice) else 15))
         for attempt in range(5):
             if time.monotonic()>=settle_end:
                 raise SafeStop("recovery screen settling budget exhausted; no new gesture")
-            if attempt and native_receipt(self.device)!=cp.receipt:
-                raise SafeStop("recovery receipt changed while settling; no new gesture")
+            if attempt:
+                receipt,geometry=self.observe_receipt(settle_end)
+                if receipt!=cp.receipt:
+                    raise SafeStop("recovery receipt changed while settling; no new gesture")
             self.device.assert_foreground()
             _,video=fresh(source)
             native=self.device.screenshot()
@@ -144,7 +170,13 @@ class ForegroundRecovery:
             if not corroborated: self.settle_mismatches["codec"]+=1
             if time.monotonic()>=settle_end:
                 raise SafeStop("recovery screen settling budget exhausted; no new gesture")
-            if exact and corroborated:
+            reflow=(not exact and corroborated and isinstance(self.device,Android)
+                    and isinstance(cp.native,Frame) and isinstance(native,Frame)
+                    and (cp.native.width,cp.native.height)==(native.width,native.height)
+                    and verified_status_inset_change((self.checkpoint_geometry or {}).get("layout_proof"),
+                                                      (geometry or {}).get("layout_proof"),
+                                                      native.width,native.height))
+            if (exact or reflow) and corroborated:
                 break
             self.emit(json.dumps({"foreground_recovery_settling":attempt+1,
                                   "native_exact":exact,"codec_agrees":corroborated,
@@ -154,14 +186,18 @@ class ForegroundRecovery:
             raise SafeStop("recovery screen settling budget exhausted; no new gesture")
         # New independent recognitions, not prior pixel/label cache or a
         # tolerance for changed text. Recheck receipt after the observations.
+        self.phase="fresh-evidence"
         if (signature(candidates(video,self.lang))!=cp.video_labels
-                or signature(candidates(native,self.lang))!=cp.native_labels
-                or native_receipt(self.device)!=cp.receipt
-                or self.device.screenshot()!=native
-                or time.monotonic()>=deadline):
+                or signature(candidates(native,self.lang))!=cp.native_labels):
+            raise SafeStop("recovery fresh OCR evidence changed; no new gesture")
+        receipt,confirmed_geometry=self.observe_receipt(deadline)
+        if (receipt!=cp.receipt or (reflow and confirmed_geometry!=geometry)
+                or self.device.screenshot()!=native or time.monotonic()>=deadline):
             raise SafeStop("recovery fresh evidence changed; no new gesture")
+        self.recovery_evidence="framework-status-inset" if reflow else "exact-full-frame"
         self.recoveries+=1
-        self.emit('{"foreground_recovery_verified":true}')
+        self.phase="recovered"
+        self.emit(json.dumps({"foreground_recovery_verified":True,"evidence":self.recovery_evidence}))
         return True
 
 
@@ -206,5 +242,8 @@ def execute_recovery(args,emit=print):
             "last_pixel_change":controller.last_pixel_change if controller else None,
             "checkpoint_geometry":controller.checkpoint_geometry if controller else None,
             "return_geometry":controller.return_geometry if controller else None,
+            "recovery_evidence":controller.recovery_evidence if controller else None,
+            "read_failures":controller.read_failures if controller else 0,
+            "failure_phase":controller.phase if controller and reason else None,
             "model_calls":0,"vision_calls":0,"capture":"video",
             "seconds":round(time.monotonic()-started,2)}

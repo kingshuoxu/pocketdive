@@ -150,6 +150,97 @@ def activate_prepared_app(current,target,deadline):
         raise SafeStop("cross-app deadline after activation")
 
 
+def _bounds(attrs):
+    match=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",attrs.get("bounds",""))
+    if not match: return None
+    box=list(map(int,match.groups()))
+    return box if box[0]<box[2] and box[1]<box[3] else None
+
+
+def android_layout_proof(root,package):
+    """A complete, package-bound native tree, without storing raw text.
+
+    The only optional node is the framework-provided, inert status-bar
+    background (AOSP DecorView). Excluding its *structure* does not mask
+    screen pixels. Unknown nodes/windows or malformed geometry refuse proof.
+    """
+    rows=[]
+    bars=[]
+    def walk(node,path):
+        attrs=node.attrib
+        if node.tag!="node" or attrs.get("package")!=package:
+            raise ValueError("foreign native tree node")
+        bounds=_bounds(attrs)
+        if bounds is None: raise ValueError("invalid native bounds")
+        cls=attrs.get("class")
+        rid=attrs.get("resource-id","")
+        if rid=="android:id/statusBarBackground":
+            if (len(path)!=2 or cls!="android.view.View" or len(node)
+                or attrs.get("text","") or attrs.get("content-desc","")
+                or any(attrs.get(k)!="false" for k in
+                       ("clickable","focusable","focused","scrollable","long-clickable","checkable","checked","selected"))):
+                raise ValueError("status decoration not inert")
+            bars.append(bounds)
+            return False
+        if cls not in ("android.widget.FrameLayout","android.widget.LinearLayout",
+                       "android.widget.TextView","android.widget.Button"):
+            raise ValueError("unknown native widget for inset proof")
+        semantic={k:v for k,v in attrs.items() if k not in ("bounds","index")}
+        rows.append({"path":list(path),"class":cls,"resource_id":rid,"bounds":bounds,
+                     "semantic":hashlib.sha256(json.dumps(semantic,sort_keys=True).encode()).hexdigest()})
+        child_index=0
+        for child in node:
+            if walk(child,path+(child_index,)): child_index+=1
+        return True
+    try:
+        if root.tag!="hierarchy" or len(root)!=1: return None
+        if not walk(root[0],(0,)) or len(bars)>1 or not 1<=len(rows)<=100: return None
+        content=[r for r in rows if r["resource_id"]=="android:id/content"]
+        if len(content)!=1: return None
+        return {"nodes":rows,"bar":bars[0] if bars else None,"content":content[0]["path"],
+                "rotation":root.attrib.get("rotation")}
+    except (ValueError,TypeError,RecursionError):
+        return None
+
+
+def verified_status_inset_change(before,after,width,height):
+    """Prove a status inset reflow, not arbitrary semantic-only rebasing.
+
+    Every non-framework node, parent path, text/flags/resource and horizontal
+    bound must agree. All content descendants must follow the measured
+    viewport affine change (one pixel of layout rounding, never a pixel
+    similarity threshold). Other nodes must retain exact bounds. A new
+    viewport must be justified by a real inert framework decor view.
+    """
+    if not isinstance(before,dict) or not isinstance(after,dict): return False
+    if before.get("rotation")!=after.get("rotation") or before.get("content")!=after.get("content"): return False
+    a,b=before.get("nodes"),after.get("nodes")
+    if not a or not b or len(a)!=len(b): return False
+    area=before["content"]
+    if not isinstance(area,list) or not area: return False
+    if a[0]["bounds"]!=[0,0,width,height] or b[0]["bounds"]!=[0,0,width,height]: return False
+    old=next((n["bounds"] for n in a if n["path"]==area),None)
+    new=next((n["bounds"] for n in b if n["path"]==area),None)
+    if old is None or new is None or old==new: return False
+    def justified(box,bar):
+        if box[0]!=0 or box[2]!=width or box[3]!=height or not 0<=box[1]<height: return False
+        return bar is None if box[1]==0 else bar==[0,0,width,box[1]]
+    if not justified(old,before.get("bar")) or not justified(new,after.get("bar")): return False
+    if (before.get("bar") is None)==(after.get("bar") is None): return False
+    for x,y in zip(a,b):
+        if {k:v for k,v in x.items() if k!="bounds"}!={k:v for k,v in y.items() if k!="bounds"}: return False
+        q,r=x["bounds"],y["bounds"]
+        if x["path"][:len(area)]!=area:
+            if q!=r: return False
+        else:
+            if q[0]!=r[0] or q[2]!=r[2] or not (old[1]<=q[1]<q[3]<=old[3] and new[1]<=r[1]<r[3]<=new[3]): return False
+            # Integer arithmetic avoids a floating-point tolerance. Only
+            # rounding of the native layout, not image contents, is allowed.
+            oh,nh=old[3]-old[1],new[3]-new[1]
+            if any(abs((r[j]-new[1])*oh-(q[j]-old[1])*nh)>oh for j in (1,3)): return False
+    return True
+
+
 def android_tree_geometry(xml,package):
     """Only fixture-native geometry and a semantic digest; no screen content."""
     root=ET.fromstring(xml)
@@ -161,10 +252,12 @@ def android_tree_geometry(xml,package):
         bounds=attrs.get("bounds","")
         match=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",bounds)
         rows.append({"class":attrs.get("class"),"bounds":list(map(int,match.groups())) if match else None,
-                     "focus":attrs.get("focused"),"clickable":attrs.get("clickable")})
+                     "focus":attrs.get("focused"),"clickable":attrs.get("clickable"),
+                     "resource_id":attrs.get("resource-id")})
         semantic.append({k:v for k,v in attrs.items() if k not in ("bounds","focused","selected","index")})
     return {"nodes":rows[:60],"count":len(rows),
-            "semantics_sha256":hashlib.sha256(json.dumps(semantic,sort_keys=True).encode()).hexdigest()}
+            "semantics_sha256":hashlib.sha256(json.dumps(semantic,sort_keys=True).encode()).hexdigest(),
+            "layout_proof":android_layout_proof(root,package)}
 
 
 def native_receipt(device,*,geometry=None):

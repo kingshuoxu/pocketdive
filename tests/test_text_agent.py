@@ -207,6 +207,37 @@ class TextAgentTest(unittest.TestCase):
         self.assertEqual(device.screenshot.call_count,2)
         self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1,"caret-alternate-exact-match":1})
 
+    def test_multiple_actual_caret_phases_exact_match_once_on_both_adapters(self):
+        from pocket_dive import Frame,Android,IOSTestDevice
+        from unittest.mock import Mock
+        import time
+        form=replace(FakeIO({"district":"Typed","memo":"Keep"}).form,focus="district")
+        w,h=200,400
+        a=Frame(w,h,bytes(w*h*3))
+        def phase(value):
+            rgb=bytearray(a.rgb)
+            for y in range(65,80): rgb[(y*w+70)*3]=value
+            return Frame(w,h,bytes(rgb))
+        b,c=phase(110),phase(220)
+        for ios in (False,True):
+            device=(IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+                    if ios else Android("emulator-5554","com.example.pocketdive"))
+            if ios: device.request=Mock(side_effect=[{"x":0,"y":0,"width":w,"height":h}]*3+[None])
+            else:
+                device.dimensions=Mock(return_value=(w,h)); device.shell=Mock()
+            # Novel phase first, then another; the final frame returns to
+            # the oldest confirmed phase, which must still be eligible.
+            device.screenshot=Mock(side_effect=[b,c,a])
+            io=TextIO(device,None,"eng",time.monotonic()+20)
+            with patch.object(io,"native",return_value=form),patch.object(io,"pair",side_effect=[(b,b),(c,c)]), \
+                 patch("text_agent.labels",side_effect=AssertionError("no unrelated change")):
+                io.click(form,a,"save")
+            self.assertEqual(device.screenshot.call_count,3)
+            if ios: self.assertEqual(sum(call.args[0]=="/actions" for call in device.request.call_args_list),1)
+            else: device.shell.assert_called_once()
+            self.assertEqual(io.diagnostics["caret-alternate-exact-match"],1)
+            self.assertEqual(io.diagnostics["caret-only-rebase"],2)
+
     def test_android_guard_rejects_novel_pixels_wrong_package_deadline_and_unknown_delivery(self):
         from pocket_dive import Frame,Android,InputFrameChanged,GestureDeliveryUnknown
         from unittest.mock import Mock

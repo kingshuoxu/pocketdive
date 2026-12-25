@@ -868,7 +868,7 @@ def foreground_recovery_acceptance(args,sid):
             if receipt!=(0,0,False): raise RuntimeError("invalid recovery fixture")
             def inject(message):
                 event=json.loads(message)
-                if "recovery_geometry" in event or "foreground_recovery_settling" in event:
+                if "recovery_geometry" in event or "foreground_recovery_settling" in event or "foreground_recovery_verified" in event:
                     print(message,flush=True)
                 if "proposal" in event: proposals.append(event["step"])
                 step=event.get("verified_step")
@@ -913,7 +913,9 @@ def foreground_recovery_acceptance(args,sid):
                        proposals=proposals,recoveries=report.get("recoveries"),attempts=report.get("recovery_attempts"),
                        settle_observations=report.get("settle_observations"),
                        settle_mismatches=report.get("settle_mismatches"),last_pixel_change=report.get("last_pixel_change"),
-                       verified_steps=report.get("verified_steps"),reopened=values,native_counts=actual,
+                       verified_steps=report.get("verified_steps"),recovery_evidence=report.get("recovery_evidence"),
+                       failure_phase=report.get("failure_phase"),read_failures=report.get("read_failures"),
+                       reopened=values,native_counts=actual,
                        other_reopened=retained,other_counts=other_count,agent_seconds=report.get("seconds"),
                        success=outcome and injections==case["interrupt_after"]
                            and proposals==list(range(1,case["touches"]+1))

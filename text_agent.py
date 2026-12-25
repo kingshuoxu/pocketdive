@@ -262,8 +262,8 @@ class TextIO:
     def click(self,form,still,key):
         initial=form
         reference=still
-        alternate=None
-        for _ in range(4):
+        observed=[reference]
+        for _ in range(5):
             self.deadline()
             box=form.save if key=="save" else form.fields[key].control
             x,y=box.center()
@@ -273,7 +273,9 @@ class TextIO:
             try:
                 kwargs={"deadline":self.end}
                 if not self.ios: kwargs["require_exact"]=True
-                if alternate is not None: kwargs["alternate_frame"]=alternate
+                alternates=tuple(item for item in observed if item!=still)
+                if len(alternates)==1: kwargs["alternate_frame"]=alternates[0]
+                elif alternates: kwargs["alternate_frames"]=alternates
                 matched=self.device.act(still,action,**kwargs)
                 if matched is True: self.note("caret-alternate-exact-match")
                 return
@@ -289,26 +291,26 @@ class TextIO:
             protected=Box(min(box.x1,label.x1),min(box.y1,label.y1),
                           max(box.x2,label.x2),max(box.y2,label.y2))
             if caret_only_change(reference,now,focused,protected):
-                # Keep at most two actual independently corroborated lossless
-                # frames, scoped to this one click on an unchanged form.
-                # A final snapshot must exactly match one of these observed
-                # states. No novel pixels/appearance or generalized mask.
-                other=None
-                if now!=reference:
-                    other=reference
-                elif now==reference and still!=reference and alternate==reference:
-                    # The other phase was already eligible on this click.
-                    other=still
-                if other is not None and self.native()!=initial:
+                # Carets may have several rendered phases. Retain only
+                # actual, independently corroborated full native frames whose
+                # localized difference is from the original anchored phase,
+                # never a chain of tolerances. All observations are for this
+                # one unchanged form and click. The hardware compares exact
+                # RGB to one frame, including every pixel outside the caret.
+                if self.native()!=initial:
                     raise TextStop("native-form-changed-before-click")
-                alternate=other
+                if now not in observed:
+                    if len(observed)==4:
+                        # Keep the original anchor and most recent phases.
+                        observed.pop(1)
+                    observed.append(now)
                 self.note("caret-only-rebase")
             else:
                 v,n=self.read(lambda:(labels(frame,self.lang),labels(now,self.lang)))
                 if not visible_label(key,label,v,n):
                     raise TextStop("visual-anchor-changed-before-click")
                 reference=now
-                alternate=None
+                observed=[now]
                 self.note("full-ocr-reacquired")
             still=now
         raise TextStop("pixel-freshness-exhausted-before-click")
