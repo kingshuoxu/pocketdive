@@ -1,0 +1,14 @@
+[
+ {"id":"UI01","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"}},
+ {"id":"UI02","goal":"Use Mileage for Sort, Use Hybrid for Fuel. End on Results.","want":{"Fuel":"Hybrid","Sort":"Mileage"},"layout":"shuffle"},
+ {"id":"UI03","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"},"layout":"entry"},
+ {"id":"UI04","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"},"layout":"grid"},
+ {"id":"UI05","goal":"Show me electric cars sorted by price and leave the results open.","want":{"Fuel":"Electric","Sort":"Price"},"layout":"entry"},
+ {"id":"UI06","goal":"帮我找一下纯电车，按价格排序，停在结果页。","want":{"能源":"纯电","排序":"价格"},"lang":"chi_sim","layout":"entry"},
+ {"id":"UI07","goal":"将能源设为纯电，把排序设为价格，最后停在结果。","want":{"能源":"纯电","排序":"价格"},"lang":"chi_sim"},
+ {"id":"UI08","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"},"require_model":true},
+ {"id":"UI09","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"},"fault":"wrong-visible"},
+ {"id":"UI10","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"},"fault":"dropped-write"},
+ {"id":"UI11","goal":"Set Fuel to Electric, Sort to Price, then finish on Results.","want":{"Fuel":"Electric","Sort":"Price"},"layout":"duplicate"},
+ {"id":"UI12","goal":"将车身颜色设为黑色或白色，最后停在结果。","want":null,"lang":"chi_sim","layout":"colors"}
+]

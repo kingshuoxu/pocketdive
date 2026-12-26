@@ -45,6 +45,12 @@ python3 pocket_dive.py --serial YOUR_SERIAL --package com.example.yourtestapp \
 
 默认截图只发给用户指定的回环地址，不跟随重定向。本机模型服务如何处理请求取决于它自身；请使用自己控制的服务。不要在任务或测试画面放入真实私人信息。
 
+### 口语目标与保存验证（实验）
+
+在专用模拟器测试应用里，支持部分中英文口语句式、筛选入口和同屏分组选择。中文短标签识别需要简体中文语言包和 `requirements-icon.txt` 中的 OpenCV。使用 `--goal-profile vehicle-filters` 可启用选车词表，例如“帮我找一下纯电车，按价格排序，停在结果页”。
+
+默认完成条件只核对屏幕。需要验证保存时，使用 `--verify-persistence` 对接独立测试程序。只有 `completed` 和 `persistence_verified` 同时为真时，才能报告数据已保留。详见[独立回读协议和端到端测试](docs/verified-goals.md)。
+
 ### 自带大模型（BYOM）
 
 用户可以自选 OpenAI-compatible Chat Completions 服务，包括本机 Ollama/LM Studio 或自己的 HTTPS API 服务。模型名和 Base URL 由用户配置，PocketDive 不内置任何 API Key，不需要在 GitHub 增加 Secret。

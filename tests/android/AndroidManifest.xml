@@ -4,5 +4,6 @@
     <activity android:name=".FixtureActivity" android:exported="true" android:screenOrientation="portrait" />
     <activity android:name=".BenchmarkActivity" android:exported="true" android:screenOrientation="portrait" />
     <activity android:name=".LongTaskActivity" android:exported="true" android:screenOrientation="portrait" />
+    <activity android:name=".CarMarketActivity" android:exported="true" android:screenOrientation="portrait" />
   </application>
 </manifest>

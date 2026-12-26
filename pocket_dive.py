@@ -97,6 +97,9 @@ def ocr(frame, language, psm=None):
                 norm(x + w / 2, frame.width), norm(y + h / 2, frame.height)]})
         if len(tokens) == 100:
             break
+    if psm is None and "chi_sim" in language.split("+"):
+        from ocr_fallback import recognize_chinese
+        return recognize_chinese(frame, tokens, ocr, norm)
     return tokens
 
 
@@ -417,12 +420,18 @@ class Android:
                               timeout=timeout, text=True).stdout
 
     def screenshot(self):
+        return self.timed_screenshot()[1]
+
+    def timed_screenshot(self):
         self.assert_foreground()
+        # Start the age bound immediately before capture. Foreground
+        # preflight can be slow, but the image does not exist during it.
+        started = time.monotonic()
         png = subprocess.run(self.prefix + ["exec-out", "screencap", "-p"], check=True,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=12).stdout
         frame = decode_png(png)
         self.assert_foreground()
-        return frame
+        return started, frame
 
     def assert_foreground(self):
         # Fail closed if the platform's focus diagnostics have an unknown shape.
@@ -762,6 +771,14 @@ def check_lossless_target(args, still, action, *, previous_native_ocr=None):
         words=previous_native_ocr.words
     else:
         words=ocr(still,args.lang)
+    if "chi_sim" in args.lang.split("+"):
+        # A sparse-only retry cannot override a weak or conflicting row from
+        # the independently captured, lossless Chinese observation.
+        labels = [line for line in ocr_labels(words) if line.text == label_key(args.target_text)]
+        if any(line.confidence < 80 for line in labels):
+            raise AmbiguousVisualTarget()
+        if not labels:
+            raise RuntimeError("Chinese target lacks lossless OCR evidence")
     matches = locate_text_on_frame(still, args, words)
     if len(matches) > 1:
         raise AmbiguousVisualTarget()

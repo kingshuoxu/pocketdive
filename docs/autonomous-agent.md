@@ -52,6 +52,11 @@ the task. The public CI only uses local inference. The benchmark uses the
 official pinned Qwen2.5-1.5B-Instruct Q4_K_M GGUF and llama.cpp b7048 on public
 CI (upstream assets verified by SHA-256, not included in the repo).
 
+For spoken English and Chinese requests, multi-field screens and the
+independent storage check, see [verified goals](verified-goals.md).
+Use `--verify-persistence` with a trusted test harness when the acceptance
+criterion includes durable values.
+
 ## Goal-contract revision
 
 The first local-model holdout exposed premature completion and ineffective
@@ -74,8 +79,8 @@ the same full coverage requirement.
 
 To evaluate planning without a simulator or API credential, start the
 pinned local model server and run `python tools/planner_benchmark.py`.
-Use `--compiler-only` to test just deterministic coverage. On a single cloud
-CPU run, the frozen 32-goal text corpus gave 15/15 supported exact sets and
+Use `--compiler-only` to test just deterministic coverage. Before the bilingual
+prompt and terminal preprocessing revision, on one cloud CPU run, the frozen 32-goal text corpus gave 15/15 supported exact sets and
 17/17 expected refusals for the compiler. Raw Qwen2.5-1.5B-Instruct Q4_K_M
 extraction matched 2/15 supported sets (median 0.71 s; no model timeouts).
 The model failures included omissions, reversals, malformed criteria and

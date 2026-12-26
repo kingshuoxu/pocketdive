@@ -1010,6 +1010,13 @@ def main():
             recovery_ok=foreground_recovery_acceptance(args,sid)
             print(json.dumps({"foreground_recovery_passed":recovery_ok}),flush=True)
             stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok and cross_ok and recovery_ok
+            if args.serial:
+                # Separate from the performance denominator. The controller
+                # must reject even a visually perfect but unsaved result.
+                vehicle = subprocess.run([sys.executable, str(ROOT/"tools/vehicle_acceptance.py"),
+                                          "--serial", args.serial], cwd=ROOT, timeout=1300)
+                print(json.dumps({"vehicle_persistence_passed":vehicle.returncode==0}),flush=True)
+                stateful_ok=stateful_ok and vehicle.returncode==0
     finally:
         try:
             if sid: request("/session/"+sid,method="DELETE")
