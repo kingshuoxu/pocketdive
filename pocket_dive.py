@@ -332,6 +332,9 @@ class IOSTestDevice:
     def request(self, route, body=None, *, timeout=8, cap=1_000_000):
         phase={"/execute/sync":"foreground_rpc","/screenshot":"screenshot_rpc",
                "/window/rect":"geometry_rpc","/actions":"tap_rpc"}.get(route,"other_rpc")
+        if ((route=="/execute/sync" and isinstance(body,dict) and body.get("script")=="mobile: touchAndHold")
+                or (route.startswith("/element/") and route.endswith("/click"))):
+            phase="tap_rpc"
         return self.timed(phase,self._request,route,body,timeout=timeout,cap=cap)
 
     def _request(self, route, body=None, *, timeout=8, cap=1_000_000):

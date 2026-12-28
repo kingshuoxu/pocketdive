@@ -407,9 +407,13 @@ class IOSFocusTest(unittest.TestCase):
         self.io.native.side_effect=[self.off,self.off,self.on]
         self.io.wait_for_focus(self.off,"note")
         routes=[call.args[0] for call in self.device.request.call_args_list]
-        self.assertEqual(routes.count("/element/bound-id/click"),1)
+        self.assertEqual(routes.count("/execute/sync"),1)
+        self.assertNotIn("/element/bound-id/click",routes)
+        self.assertEqual(self.device.request.call_args.args,("/execute/sync",{
+            "script":"mobile: touchAndHold","args":[{"elementId":"bound-id","duration":.14}]}))
         self.assertNotIn("/actions",routes)
-        self.assertEqual(self.io.diagnostics,{"ios-not-hittable":2,"ios-focus-dispatch":1,"ios-focus-wait":2})
+        self.assertEqual(self.io.diagnostics,{"ios-not-hittable":2,"ios-focus-dispatch":1,
+                                              "ios-initial-press":1,"ios-focus-wait":2})
         for call in self.device.request.call_args_list:
             if call.args[0]=="/elements":
                 self.assertEqual(call.args[1],{"using":"accessibility id","value":"note"})
@@ -427,6 +431,26 @@ class IOSFocusTest(unittest.TestCase):
         self.io.native.side_effect=[prior,self.off,prior,self.on]
         with self.assertRaisesRegex(TextStop,"unexpected-focus"): self.io.wait_for_focus(prior,"note")
         self.device.request.assert_not_called()
+
+    def test_initial_and_followup_focus_use_distinct_element_gestures(self):
+        from pocket_dive import IOSTestDevice
+        from unittest.mock import Mock
+        device=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+        device.screenshot=Mock(return_value=self.frame)
+        device._request=Mock(side_effect=[[self.element],"true",self.rect,None,
+            [{"element-6066-11e4-a52e-4f735466cecf":"title-id"}],"true",self.rect,None])
+        self.io.device=device
+        self.io.click(self.off,self.frame,"note")
+        self.io.native.return_value=self.on
+        self.io.click(self.on,self.frame,"title")
+        urls=[c.args[0] for c in device._request.call_args_list]
+        self.assertEqual([urls[3],urls[-1]],["/execute/sync","/element/title-id/click"])
+        self.assertEqual(device._request.call_args_list[3].args[1],{
+            "script":"mobile: touchAndHold","args":[{"elementId":"bound-id","duration":.14}]})
+        self.assertEqual(device.timing_report()["tap_rpc"]["count"],2)
+        self.assertNotIn("foreground_rpc",device.timing_report())
+        self.assertEqual(device.screenshot.call_count,2)
+        self.assertEqual(self.io.diagnostics,{"ios-focus-dispatch":2,"ios-initial-press":1})
 
     def test_invisible_invalid_and_ambiguous_elements_fail_before_tap(self):
         for responses in (([[self.element],False]*5),[[self.element],None],[[self.element,self.element]],
@@ -453,7 +477,9 @@ class IOSFocusTest(unittest.TestCase):
             self.assertEqual(r["save_attempts"],0)
             self.assertNotIn("literalSecret",json.dumps(r))
             self.assertEqual(r["phase"],"focus" if outcome else "focus-confirm")
-            self.assertEqual(sum(c.args[0].endswith("/click") for c in self.device.request.call_args_list),1)
+            routes=[c.args[0] for c in self.device.request.call_args_list]
+            self.assertEqual(routes.count("/execute/sync"),1)
+            self.assertFalse(any(path.endswith("/click") or path=="/actions" for path in routes))
         self.assertEqual(self.io.diagnostics["ios-focus-wait"],6)
         self.io.type.assert_not_called()
 
@@ -468,7 +494,7 @@ class IOSFocusTest(unittest.TestCase):
         self.assertEqual(result["reason"],"unstable-focus")
         self.io.type.assert_not_called()
         self.assertEqual(result["save_attempts"],0)
-        self.assertEqual(self.io.diagnostics,{"ios-focus-dispatch":1})
+        self.assertEqual(self.io.diagnostics,{"ios-focus-dispatch":1,"ios-initial-press":1})
 
     def _blinking_note(self):
         """The video/native pairs are independent of the last-moment guard."""
@@ -556,7 +582,9 @@ class IOSFocusTest(unittest.TestCase):
             if path=="/window/rect": return self.rect
             if path=="/elements": return [self.element]
             if path=="/element/bound-id/attribute/hittable": return True
-            if path=="/element/bound-id/click":
+            if path=="/execute/sync":
+                self.assertEqual(body["script"],"mobile: touchAndHold")
+                self.assertEqual(body["args"][0]["elementId"],"bound-id")
                 form=self.on
             elif path=="/element/bound-id/value":
                 note=replace(form.fields["note"],value=body["text"])
@@ -582,7 +610,8 @@ class IOSFocusTest(unittest.TestCase):
         with patch("text_agent.labels",return_value=labels):
             result=execute_text('type "Literal7" into Note; save',self.io,10,True)
         routes=[c.args[0] for c in self.device.request.call_args_list]
-        self.assertEqual(routes.count("/element/bound-id/click"),1)
+        self.assertEqual(routes.count("/execute/sync"),1)
+        self.assertNotIn("/element/bound-id/click",routes)
         self.assertEqual(routes.count("/element/bound-id/value"),1)
         self.assertEqual(routes.count("/actions"),1)
         self.assertEqual(result["save_attempts"],1)
