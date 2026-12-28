@@ -259,6 +259,49 @@ class TextIO:
         v,n=self.read(lambda:(labels(frame,self.lang),labels(still,self.lang)))
         return form,still,v,n
 
+    def _ios_field(self,field):
+        self.deadline()
+        values=self.device.request("/elements",{"using":"accessibility id","value":field.id},timeout=30)
+        if not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict):
+            raise TextStop("ambiguous-native-control")
+        eid=values[0].get("element-6066-11e4-a52e-4f735466cecf")
+        if not isinstance(eid,str) or not re.fullmatch(r"[A-Za-z0-9-]+",eid):
+            raise TextStop("ambiguous-native-control")
+        return "/element/"+eid
+
+    def _ios_focus_target(self,form,key):
+        """Bind the corroborated field to a unique, hittable native element."""
+        if self.device.bundle!="com.example.pocketdive.iosfixture":
+            raise TextStop("unexpected-text-app")
+        for attempt in range(5):
+            if attempt: time.sleep(.15)
+            if self.native()!=form:
+                raise TextStop("native-form-changed-before-click")
+            element=self.read(lambda:self._ios_field(form.fields[key]))
+            hit=self.read(lambda:self.device.request(element+"/attribute/hittable"))
+            if hit is True or hit in ("true","1"): return element
+            if hit is not False and hit not in ("false","0"):
+                raise TextStop("invalid-hittable-response")
+            self.note("ios-not-hittable")
+        raise TextStop("field-not-hittable")
+
+    def wait_for_focus(self,before,key):
+        """Only poll the existing tap. Never re-focus or type on ambiguous delivery."""
+        previous=before.focus
+        for attempt in range(6):
+            if attempt: time.sleep(.15)
+            now=self.native()
+            if now.nonce!=before.nonce or now.fields!=before.fields or now.save!=before.save or now.writes!=before.writes:
+                raise TextStop("form-changed-during-focus")
+            if now.focus==key: return now
+            # A transition can show the old responder until editingDidEnd,
+            # then no responder until editingDidBegin. Never accept reversal.
+            if now.focus not in ("none",previous):
+                raise TextStop("unexpected-focus")
+            previous=now.focus
+            self.note("ios-focus-wait")
+        raise TextStop("focus-not-confirmed")
+
     def click(self,form,still,key):
         initial=form
         reference=still
@@ -270,18 +313,30 @@ class TextIO:
             action={"action":"tap","x":x,"y":y}
             # Both adapters check a fresh exact FULL screenshot after
             # geometry lookup. Do not duplicate that capture here.
+            element=None
             try:
                 kwargs={"deadline":self.end}
                 if not self.ios: kwargs["require_exact"]=True
                 alternates=tuple(item for item in observed if item!=still)
                 if len(alternates)==1: kwargs["alternate_frame"]=alternates[0]
                 elif alternates: kwargs["alternate_frames"]=alternates
-                matched=self.device.act(still,action,**kwargs)
-                if matched is True: self.note("caret-alternate-exact-match")
-                return
+                if self.ios and key!="save":
+                    # A WDA element click targets the checked field even while
+                    # the keyboard is present. It has the same exact frame guard
+                    # as a viewport tap and no retry on a failed transport.
+                    element=self._ios_focus_target(form,key)
+                    _,_,matched=self.device.guard_input(still,action,**kwargs)
+                else:
+                    matched=self.device.act(still,action,**kwargs)
             except InputFrameChanged:
                 # This exception is explicitly pre-dispatch, never uncertain delivery.
                 pass
+            else:
+                if element is not None:
+                    self.note("ios-focus-dispatch")
+                    self.device.request(element+"/click",{},timeout=30)
+                if matched is True: self.note("caret-alternate-exact-match")
+                return
             self.note("pre-click-pixels-changed")
             form=self.native()
             if form!=initial: raise TextStop("native-form-changed-before-click")
@@ -323,13 +378,10 @@ class TextIO:
             raise TextStop("form-changed-before-type")
         self.device.assert_foreground()
         if self.ios:
-            values=self.device.request("/elements",{"using":"accessibility id","value":form.fields[key].id},timeout=30)
-            if not isinstance(values,list) or len(values)!=1: raise TextStop("ambiguous-native-control")
-            eid=values[0].get("element-6066-11e4-a52e-4f735466cecf","")
-            if not re.fullmatch(r"[A-Za-z0-9-]+",eid): raise TextStop("ambiguous-native-control")
+            element=self._ios_field(form.fields[key])
             self.deadline()
             self.device.assert_foreground()
-            self.device.request("/element/"+eid+"/value",{"text":literal},timeout=45)
+            self.device.request(element+"/value",{"text":literal},timeout=45)
         else:
             self.deadline()
             self.device.shell("input","text",literal.replace(" ","%s"),timeout=15)
@@ -365,10 +417,14 @@ def execute_text(goal,io,budget,authorized):
             actions+=1
             io.click(form,still,key)
             phase="focus-confirm"
+            focused=io.wait_for_focus(form,key) if getattr(io,"ios",False) else None
             form,still,v,n=io.observe()
+            if focused is not None and form!=focused:
+                raise TextStop("unstable-focus")
             if form.nonce!=nonce or form.focus!=key or form.values()!=expected or form.writes!=0:
                 raise TextStop("focus-not-confirmed")
             if not visible_label(key,form.fields[key].label,v,n): raise TextStop("ambiguous-visual-field")
+            if focused is not None: io.note("ios-focus-confirmed")
             phase="type"
             input_attempts+=1; actions+=1
             io.type(form,key,literal)

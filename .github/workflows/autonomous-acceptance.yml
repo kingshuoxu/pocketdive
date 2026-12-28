@@ -1,14 +1,14 @@
 name: Autonomous frozen mobile tasks
 on:
   push:
-    branches: [autonomous-agent-prototype, codex/grounded-planner]
+    branches: [autonomous-agent-prototype, codex/grounded-planner, codex/mobile-stability]
     paths: ['*.py', 'tools/**', '.github/workflows/autonomous-acceptance.yml', 'tests/**']
   workflow_dispatch:
     inputs:
       suite:
-        description: Frozen suite (v1 is diagnostic; v2 is fresh)
+        description: Choose v1, v2 or 20 consecutive stability trials per platform
         type: choice
-        options: [v2, v1]
+        options: [v2, v1, stability]
         default: v2
       shard:
         description: Run one pair per platform, or all six tasks
@@ -19,6 +19,7 @@ permissions:
   contents: read
 jobs:
   browser:
+    if: inputs.suite != 'stability'
     runs-on: ubuntu-24.04
     container: python:3.12-trixie
     timeout-minutes: 25
@@ -68,10 +69,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        shard: ${{ fromJSON(github.event_name == 'push' && '[0]' || (inputs.shard == 'all' && '[0,1,2]' || format('[{0}]',inputs.shard))) }}
+        suite: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/codex/mobile-stability' && '["v2","stability"]' || format('["{0}"]', inputs.suite || 'v2')) }}
+        shard: ${{ fromJSON((github.event_name == 'push' || inputs.suite == 'stability') && '[0]' || (inputs.shard == 'all' && '[0,1,2]' || format('[{0}]',inputs.shard))) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: ${{ matrix.suite == 'stability' && 110 || 60 }}
     env:
+      SHARD: ${{ matrix.shard }}
+      SUITE: ${{ matrix.suite }}
       PLANNER_SMOKE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/codex/grounded-planner' }}
     steps:
       - uses: actions/checkout@v4
@@ -111,15 +115,15 @@ jobs:
           "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" driver install xcuitest@10.43.1
       - name: Android autonomous simulator tasks
         if: runner.os == 'Linux'
-        env:
-          SHARD: ${{ matrix.shard }}
-          SUITE: ${{ inputs.suite || 'v2' }}
         shell: bash
         run: |
           set -euo pipefail
-          tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
-          planner=$!
-          trap 'if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; adb -s emulator-5554 emu kill || true' EXIT
+          planner=''
+          if [[ "$SUITE" != stability ]]; then
+            tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+            planner=$!
+          fi
+          trap 'status=$?; if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; adb -s emulator-5554 emu kill || true; exit "$status"' EXIT
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
           bash tests/android/build.sh "$RUNNER_TEMP/pocket-fixture"
           "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
@@ -132,25 +136,29 @@ jobs:
           adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
           adb -s emulator-5554 shell wm dismiss-keyguard
           adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
-          for _ in {1..240}; do
-            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
-            kill -0 "$planner"; sleep 2
-          done
-          curl -fsS --max-time 5 http://127.0.0.1:8080/health
-          extra=()
-          if [[ "$PLANNER_SMOKE" == true ]]; then extra+=(--model-actions-only); fi
-          python3 tools/long_task_acceptance.py "${extra[@]}" --serial emulator-5554 --shard "$SHARD" --suite "$SUITE" --provider local
+          if [[ -n "$planner" ]]; then
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner"; sleep 2
+            done
+            curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
+          fi
+          # Bash 3.2 treats an empty array expansion as unbound under nounset.
+          set -- --serial emulator-5554 --shard "$SHARD" --suite "$SUITE" --provider local
+          if [[ "$PLANNER_SMOKE" == true ]]; then set -- "$@" --model-actions-only; fi
+          python3 -u tools/long_task_acceptance.py "$@" | tee "$RUNNER_TEMP/mobile-results.log"
       - name: iOS autonomous simulator tasks
         if: runner.os == 'macOS'
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-          SHARD: ${{ matrix.shard }}
-          SUITE: ${{ inputs.suite || 'v2' }}
         shell: bash
         run: |
           set -euo pipefail
-          tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
-          planner=$!
+          planner=''
+          if [[ "$SUITE" != stability ]]; then
+            tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+            planner=$!
+          fi
           fixture="$RUNNER_TEMP/PocketDiveFixture.app"
           mkdir -p "$fixture"
           cp tests/ios/Info.plist "$fixture/"
@@ -175,20 +183,32 @@ jobs:
           export APPIUM_HOME="$RUNNER_TEMP/appium-home"
           "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 > "$RUNNER_TEMP/ios-appium.log" 2>&1 &
           server=$!
-          trap 'if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
+          trap 'status=$?; if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true; exit "$status"' EXIT
           for _ in {1..40}; do
             if curl -fsS --max-time 2 http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
             kill -0 "$server"; sleep 1
           done
           curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
-          for _ in {1..240}; do
-            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
-            kill -0 "$planner"; sleep 2
-          done
-          curl -fsS --max-time 5 http://127.0.0.1:8080/health
-          extra=()
-          if [[ "$PLANNER_SMOKE" == true ]]; then extra+=(--model-actions-only); fi
-          python3 tools/long_task_acceptance.py "${extra[@]}" --simulator "$udid" --fixture "$fixture" --shard "$SHARD" --suite "$SUITE" --provider local
+          if [[ -n "$planner" ]]; then
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner"; sleep 2
+            done
+            curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
+          fi
+          # Bash 3.2 treats an empty array expansion as unbound under nounset.
+          set -- --simulator "$udid" --fixture "$fixture" --shard "$SHARD" --suite "$SUITE" --provider local
+          if [[ "$PLANNER_SMOKE" == true ]]; then set -- "$@" --model-actions-only; fi
+          python3 -u tools/long_task_acceptance.py "$@" | tee "$RUNNER_TEMP/mobile-results.log"
+      - name: Check mobile case receipts
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PLATFORM: ${{ runner.os == 'macOS' && 'ios' || 'android' }}
+        run: |
+          set -euo pipefail
+          python3 tools/check_mobile_results.py "$RUNNER_TEMP/mobile-results.log" \
+            --platform "$PLATFORM" --suite "$SUITE" --shard "$SHARD" --smoke "$PLANNER_SMOKE"
       - name: Failure diagnostics
         if: failure()
         shell: bash

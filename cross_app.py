@@ -109,6 +109,19 @@ def wait_ios_handoff(current,target,phase,deadline):
     raise SafeStop("iOS handoff lifecycle did not settle; no new gesture")
 
 
+def _confirm_foreground(device,deadline,diagnostics=None):
+    """A timed-out read can be repeated once. A mismatch is final."""
+    try:
+        device.assert_foreground()
+    except subprocess.TimeoutExpired as error:
+        if (not isinstance(device,Android) or error.cmd!=device.prefix+["shell","dumpsys","window","windows"]
+                or deadline is None or time.monotonic()+8>=deadline):
+            raise
+        if diagnostics is not None:
+            diagnostics["foreground-timeout"]=diagnostics.get("foreground-timeout",0)+1
+        device.assert_foreground()
+
+
 def activate_prepared_app(current,target,deadline):
     """One explicit switch to a previously started allowlisted fixture.
 
@@ -123,7 +136,7 @@ def activate_prepared_app(current,target,deadline):
     allowed=set(app_map(android).values())
     if {current_id,target_id}!=allowed:
         raise SafeStop("cross-app activation is restricted to the two fixtures")
-    current.assert_foreground()
+    _confirm_foreground(current,deadline)
     if android:
         if current.prefix!=target.prefix:
             raise SafeStop("cross-app device mismatch")
@@ -134,7 +147,7 @@ def activate_prepared_app(current,target,deadline):
         if current.base!=target.base:
             raise SafeStop("cross-app session mismatch")
         wait_ios_handoff(current,target,"before",deadline)
-    current.assert_foreground()
+    _confirm_foreground(current,deadline)
     if time.monotonic()>=deadline:
         raise SafeStop("cross-app deadline before activation")
     if android:
@@ -145,7 +158,14 @@ def activate_prepared_app(current,target,deadline):
     else:
         target.request("/execute/sync",{"script":"mobile: activateApp","args":[{"bundleId":target_id}]},timeout=90)
         wait_ios_handoff(current,target,"after",deadline)
-    target.assert_foreground()
+    _confirm_foreground(target,deadline)
+    if android:
+        # The ActivityManager reply can precede window settling. Require
+        # a second, separated confirmation. Never poll past a foreign app.
+        if time.monotonic()+.25>=deadline:
+            raise SafeStop("cross-app deadline during Android handoff")
+        time.sleep(.25)
+        _confirm_foreground(target,deadline)
     if time.monotonic()>=deadline:
         raise SafeStop("cross-app deadline after activation")
 
@@ -260,28 +280,79 @@ def android_tree_geometry(xml,package):
             "layout_proof":android_layout_proof(root,package)}
 
 
-def native_receipt(device,*,geometry=None):
-    """Read only the current disposable app's native identity and counters."""
-    device.assert_foreground()
-    if isinstance(device,Android):
+def _android_receipt_xml(device,deadline,diagnostics):
+    """Retry only an unavailable snapshot, never an identity/counter mismatch."""
+    def budget(limit):
+        if deadline is None:
+            return limit
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise SafeStop("Android receipt deadline exhausted")
+        return min(limit,remaining)
+
+    def note(kind):
+        if diagnostics is not None:
+            diagnostics[kind]=diagnostics.get(kind,0)+1
+
+    for attempt in range(3):
+        if attempt:
+            time.sleep(budget(.2*attempt))
+        budget(45)
+        _confirm_foreground(device,deadline,diagnostics)
         path="/sdcard/pocket-cross-"+uuid.uuid4().hex+".xml"
-        device.shell("uiautomator","dump",path,timeout=45)
-        try: xml=device.shell("cat",path,timeout=10)
-        finally: device.shell("rm",path,timeout=10)
+        operation="dump"
+        try:
+            diagnostic=device.shell("uiautomator","dump",path,timeout=budget(45))
+            if "null root node" in diagnostic.lower():
+                reason="null-root"
+            else:
+                operation="cat"
+                return device.shell("cat",path,timeout=budget(10))
+        except subprocess.TimeoutExpired:
+            reason=operation+"-timeout"
+        except subprocess.CalledProcessError as error:
+            message=(str(error.stderr)+" "+str(error.output)).lower()
+            if operation=="dump" and "null root node" in message:
+                reason="null-root"
+            elif operation=="cat" and "no such file or directory" in message:
+                # Some Android versions exit 0 with a null root on stderr.
+                reason="missing-xml"
+            else:
+                raise
+        finally:
+            # A missing dump must not hide the original failure. A retry
+            # cannot read stale XML because it has a different nonce path.
+            try:
+                device.shell("rm","-f",path,timeout=5)
+            except (OSError,subprocess.SubprocessError):
+                note("receipt-cleanup")
+        note("receipt-"+reason)
+        _confirm_foreground(device,deadline,diagnostics)
+    raise SafeStop("Android receipt unavailable: "+reason)
+
+
+def native_receipt(device,*,geometry=None,deadline=None,diagnostics=None):
+    """Read only the current disposable app's native identity and counters."""
+    if isinstance(device,Android):
+        xml=_android_receipt_xml(device,deadline,diagnostics)
         if geometry is not None:
             geometry.update(android_tree_geometry(xml,device.package))
-        rows=[re.fullmatch(r"RECEIPT ([a-f0-9]{32}) TOUCHES (\d+) WRONG (\d+)",
-                           n.attrib.get("content-desc","")) for n in ET.fromstring(xml).iter()
-              if n.attrib.get("package")==device.package]
-        receipts=[(r[1],int(r[2]),int(r[3])) for r in rows if r]
+        rows=[n for n in ET.fromstring(xml).iter()
+              if n.attrib.get("content-desc","").startswith("RECEIPT ")]
+        if len(rows)!=1 or rows[0].attrib.get("package")!=device.package:
+            raise SafeStop("current app receipt is missing, foreign or ambiguous")
+        match=re.fullmatch(r"RECEIPT ([a-f0-9]{32}) TOUCHES (\d+) WRONG (\d+)",
+                           rows[0].attrib["content-desc"])
+        receipts=[(match[1],int(match[2]),int(match[3]))] if match else []
     else:
+        _confirm_foreground(device,deadline,diagnostics)
         tree=ET.fromstring(device.request("/source",timeout=30,cap=8_000_000))
         receipts=[]
         for n in tree.iter():
             nonce=re.fullmatch(r"task-receipt-([a-f0-9]{32})",n.attrib.get("name",""))
             row=re.fullmatch(r"TOUCHES (\d+) WRONG (\d+)",n.attrib.get("label",""))
             if nonce and row: receipts.append((nonce[1],int(row[1]),int(row[2])))
-    device.assert_foreground()
+    _confirm_foreground(device,deadline,diagnostics)
     if len(receipts)!=1:
         raise SafeStop("current app receipt is missing or ambiguous")
     return receipts[0]
@@ -295,7 +366,9 @@ def execute_cross(args,emit=print):
     completed=[]
     seen_nonces=set()
     steps=switch_attempts=switches=0
-    reason=None
+    reason=error_kind=None
+    diagnostics={}
+    stage="compile"
     try:
         phases=compile_cross_goal(args.goal)
         ids=app_map(bool(args.serial))
@@ -303,48 +376,56 @@ def execute_cross(args,emit=print):
             raise SafeStop("cross-app authorization required")
         if args.package!=ids[phases[0].alias]:
             raise SafeStop("initial package does not match first app")
+        stage="preflight"
         devs=[]
         for phase in phases:
             package=ids[phase.alias]
             d=Android(args.serial,package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,package)
             require_test_device(d,SimpleNamespace(serial=args.serial,package=package),cross_app=True)
             devs.append(d)
-        devs[0].assert_foreground()
+        _confirm_foreground(devs[0],deadline,diagnostics)
         for index,(phase,device) in enumerate(zip(phases,devs)):
             if time.monotonic()>=deadline:
                 raise SafeStop("cross-app deadline")
             if index:
+                stage="activation"
                 switch_attempts+=1
                 activate_prepared_app(devs[index-1],device,deadline)
                 switches+=1
                 emit('{"cross_app_switch_verified":true}')
-            device.assert_foreground()
-            nonce,touches,wrong=native_receipt(device)
+            stage="initial-receipt"
+            _confirm_foreground(device,deadline,diagnostics)
+            nonce,touches,wrong=native_receipt(device,deadline=deadline,diagnostics=diagnostics)
             if nonce in seen_nonces or touches!=0 or wrong!=0:
                 raise SafeStop("app receipt is stale, duplicated or already modified")
             seen_nonces.add(nonce)
+            stage="video-start"
             source=AndroidVideo(device) if args.serial else MjpegLatest(args.mjpeg_port,measure=device.timed)
             try:
+                stage="goal"
                 result=run_goal(device,source,ExplicitPlanner(),phase.goal,args.lang,
                                 args.max_steps-steps,max(0,deadline-time.monotonic()),
-                                emit=emit,authorize=True,require_final_values=True)
-                device.assert_foreground()
+                                emit=emit,authorize=True,require_final_values=True,read_diagnostics=diagnostics)
+                _confirm_foreground(device,deadline,diagnostics)
             finally:
                 source.close()
             if not result.get("completed") or result.get("completion_evidence")!="final-state-readback":
                 raise SafeStop("app phase not independently completed")
-            if native_receipt(device)!=(nonce,touches+result["steps"],0):
+            stage="verified-receipt"
+            if native_receipt(device,deadline=deadline,diagnostics=diagnostics)!=(nonce,touches+result["steps"],0):
                 raise SafeStop("app identity or native action counters changed")
             if time.monotonic()>=deadline:
                 raise SafeStop("cross-app deadline during phase readback")
             steps+=result["steps"]
             completed.append(phase.alias)
-    except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as error:
+    except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,ET.ParseError,subprocess.SubprocessError) as error:
         # No raw screenshots or exception details. Preserve the number of
         # completed phases and attempted switches to distinguish an unknown
         # activation from a verified switch, without claiming failed steps.
+        error_kind=type(error).__name__
         reason=str(error) if type(error) is SafeStop else "cross-app-observation-or-activation-unverified"
     return {"completed":reason is None and len(completed)==2,"reason":reason,
+            "failure_phase":stage if reason else None,"error_kind":error_kind,"read_diagnostics":diagnostics,
             "completed_apps":completed,"verified_completed_app_steps":steps,
             "switch_attempts":switch_attempts,"switches":switches,
             "model_calls":0,"vision_calls":0,"capture":"video",
