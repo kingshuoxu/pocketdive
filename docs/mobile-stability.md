@@ -22,6 +22,14 @@ expected values or the native verification counters from the harness.
   focus dispatches and confirmations, two inputs and one save. The original
   fixture checks the two values and native counters again on reopen.
 
+When the iOS guard rejects a frame before dispatch and a fresh video and
+screenshot pair repeats an already known caret phase, the controller takes
+up to two more pairs at unequal intervals. It checks the native form between
+observations. A new phase must match the original anchor outside the active
+caret and must not overlap the next target. Other changes require fresh OCR
+from both sources. The rejected screenshot is never added as an alternate.
+All five re-observation rounds get a subsequent exact full-screen check.
+
 Only read-only checks can be retried after a transient observation failure.
 An uncertain input or app switch is never replayed. Per-case diagnostics
 report the failed stage, error class or bounded observation counts without
