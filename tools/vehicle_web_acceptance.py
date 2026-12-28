@@ -49,7 +49,7 @@ class BrowserScreen:
                               round(action["y"] * (frame.height - 1) / 999))
 
 
-def run(context, case):
+def run(context, case, model_actions=False):
     catalog = case["id"].startswith("UI")
     if catalog:
         html = (FIXTURE / "catalog.html").read_text()
@@ -76,7 +76,8 @@ def run(context, case):
     page = context.new_page()
     page.goto(url)
     screen = BrowserScreen(page, url)
-    planner = LocalPlanner("http://127.0.0.1:8080/v1", "local-qwen", max_calls=4,
+    planner = LocalPlanner("http://127.0.0.1:8080/v1", "local-qwen", max_calls=10 if model_actions else 4,
+                           model_actions=model_actions,
                            require_model_plan=case.get("require_model", False),
                            goal_profile="vehicle-filters" if catalog else None)
     observed = {}
@@ -98,6 +99,8 @@ def run(context, case):
                           emit=lambda _: None)
     except SafeStop as exc:
         result = {"completed": False, "reason": str(exc)}
+        if model_actions:
+            result.update(model_steps=len(planner.actions.steps), model_trace=planner.actions.steps)
     requested = bool(observed)
     if not requested:
         reopen(None)
@@ -118,13 +121,19 @@ def run(context, case):
         passed = (not requested and not result["completed"] and not screen.dispatches and not planner.calls
                   and not observed["writes"] and observed["data"] is None
                   and (screen.captures == 0 if want is None else
-                       result.get("reason") == "ambiguous duplicate setting value; no gesture"))
+                       result.get("reason") == ("ambiguous or missing setting value; no gesture" if model_actions
+                                               else "ambiguous duplicate setting value; no gesture")))
     else:
         entry = case.get("layout") == "entry"
         passed = (requested and result["completed"] and result.get("persistence_verified") is True
                   and matches and observed["writes"] == 1
                   and screen.dispatches == len(observed["clicks"]) == len(want) + int(entry)
                   and (not entry or observed["clicks"][0] in ("Filters", "筛选")))
+    if model_actions:
+        passed = (passed and planner.vision_calls == 0
+                  and len(planner.actions.steps) == screen.dispatches == len(observed["clicks"])
+                  and planner.calls >= screen.dispatches
+                  and [s["label"] for s in planner.actions.steps] == [label_key(t) for t in observed["clicks"]])
     return dict(id=case["id"], success=passed, persisted=matches, model_calls=planner.calls,
                 clicks=observed["clicks"], captures=screen.captures, writes=observed["writes"], reopened=observed["data"],
                 seconds=round(time.monotonic()-started, 2), result=result)
@@ -134,6 +143,7 @@ def main():
     from playwright.sync_api import sync_playwright, Error
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", action="append")
+    parser.add_argument("--model-actions", action="store_true")
     args = parser.parse_args()
     cases = [row for name in ("vehicles-v1.json", "scenarios.json")
              for row in json.loads((FIXTURE / name).read_text())]
@@ -149,7 +159,7 @@ def main():
                                           service_workers="block")
             try:
                 try:
-                    record = run(context, case)
+                    record = run(context, case, args.model_actions)
                 except (Error, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                     record = dict(id=case["id"], success=False, error=type(exc).__name__, detail=str(exc)[:240])
                 print(json.dumps(record, ensure_ascii=False), flush=True)

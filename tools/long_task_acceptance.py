@@ -19,7 +19,12 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.ios_acceptance import request, BUNDLE, SERVER
 
-def run(args, case, sid=None, transition_only=True, allow_scroll=False):
+MODEL_CALL_LIMIT=6
+
+
+def run(args, case, sid=None, transition_only=True, allow_scroll=False, *, model_actions=False):
+    if model_actions and (transition_only or allow_scroll or args.contracts_dir or args.provider!="local"):
+        raise ValueError("model actions need live local planning and strict final-state readback")
     if args.serial:
         common=["--serial",args.serial,"--package","com.example.pocketdive"]
     else:
@@ -29,20 +34,30 @@ def run(args, case, sid=None, transition_only=True, allow_scroll=False):
         planner=["--goal-contract",str(contract)]
     else:
         planner=["--planner-model","deepseek-flash" if args.provider=="deepseek" else "local-qwen",
-                 "--provider",args.provider,"--max-model-calls","35"]
+                 "--provider",args.provider,"--max-model-calls",str(MODEL_CALL_LIMIT) if model_actions else "35"]
     command=[sys.executable,"autonomous.py",*common,*planner,
-        "--goal",case["goal"],"--max-steps","30","--seconds","780","--authorize-sandbox"]
+        "--goal",case["goal"],"--max-steps","4" if model_actions else "30",
+        "--seconds","180" if model_actions else "780","--authorize-sandbox"]
+    if model_actions: command.extend(["--model-actions","--capture","video"])
     if transition_only: command.append("--transition-only")
     if allow_scroll: command.append("--allow-scroll")
     if args.provider=="deepseek": command.append("--require-model-plan")
     started=time.monotonic()
     environment=dict(os.environ)
     if args.provider=="deepseek": environment["POCKETDIVE_DEEPSEEK_KEY"]=args.key
-    result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=820,env=environment)
+    result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=220 if model_actions else 820,env=environment)
     print(result.stdout,flush=True)
     if result.stderr: print(result.stderr[-4000:],flush=True)
     try:
-        final=json.loads(result.stdout.splitlines()[-1])
+        lines=result.stdout.splitlines()
+        final=json.loads(lines[-1])
+        if not isinstance(final,dict): raise ValueError("invalid CLI report")
+        if model_actions:
+            # Require fresh OCR from both capture paths even on a rejected write.
+            reads=[event for event in map(json.loads,lines[:-1])
+                   if isinstance(event,dict) and "terminal_readback" in event]
+            final["dual_readback"]=(len(reads)==1 and reads[0]["terminal_readback"]=="two-fresh-source-ocr"
+                                    and type(reads[0].get("step")) is int and reads[0]["step"]==case["touches"])
         if allow_scroll:
             final["verified_scrolls"]=sum(1 for line in result.stdout.splitlines()
                    if line.startswith("{") and '"verified_step"' in line and '"scroll"' in line)
@@ -267,7 +282,11 @@ def launch_ios(sid,case,nonce,restart=False):
 
 
 def verify_ios(sid,nonce):
-    tree=ET.fromstring(request("/session/"+sid+"/source",timeout=30))
+    return parse_ios_receipt(request("/session/"+sid+"/source",timeout=30),nonce)
+
+
+def parse_ios_receipt(xml,nonce):
+    tree=ET.fromstring(xml)
     labels=[n.attrib.get("label","") for n in tree.iter() if n.attrib.get("name")=="task-receipt-"+nonce]
     m=re.fullmatch(r"TOUCHES (\d+) WRONG (\d+)",labels[0]) if len(labels)==1 else None
     finished=any(n.attrib.get("name")=="task-heading" and n.attrib.get("label")=="SUMMARY" for n in tree.iter())
@@ -285,6 +304,10 @@ def launch_stateful(args,case,nonce,mode,sid=None):
     else:
         route="/session/"+sid+"/execute/sync"
         request(route,{"script":"mobile: terminateApp","args":[{"bundleId":BUNDLE}]},timeout=60)
+        if mode=="reopen":
+            state=request(route,{"script":"mobile: queryAppState","args":[{"bundleId":BUNDLE}]},timeout=30)
+            if type(state) is not int or state!=1:
+                raise RuntimeError("fixture did not stop before stateful reopen")
         request(route,{"script":"mobile: launchApp","args":[{"bundleId":BUNDLE,
             "arguments":["--pages",payload(case),"--receipt",nonce,"--stateful",mode]}]},timeout=180)
         active=request(route,{"script":"mobile: activeAppInfo","args":[]},timeout=30)
@@ -334,43 +357,85 @@ def verify_stateful_fields(args,nonce,sid=None,with_scroll=False):
         result=(parse_stateful_fields(xml),parse_android_receipt(xml,nonce))
         return (*result,parse_scroll_offset(xml,nonce)) if with_scroll else result
     xml=request("/session/"+sid+"/source",timeout=30)
-    result=(parse_stateful_fields(xml,ios=True),verify_ios(sid,nonce))
+    result=(parse_stateful_fields(xml,ios=True),parse_ios_receipt(xml,nonce))
     return (*result,parse_scroll_offset(xml,nonce,ios=True)) if with_scroll else result
 
 
-def stateful_acceptance(args,sid):
+def model_action_outcome(case,code,report):
+    touches=case["touches"]
+    if (report.get("plan_source")!="model-actions" or report.get("dual_readback") is not True
+            or any(type(report.get(k)) is not int for k in ("model_steps","model_calls","vision_calls"))
+            or report["model_steps"]!=touches or not touches<=report["model_calls"]<=MODEL_CALL_LIMIT
+            or report["vision_calls"]!=0):
+        return False
+    trace=report.get("model_trace")
+    choices=[page["correct"].lower() for page in case["pages"] if page["initial"]!=page["correct"]]
+    if not isinstance(trace,list) or len(trace)!=touches or len(choices)!=touches:
+        return False
+    prior_call=0
+    for step,label in zip(trace,choices):
+        if (not isinstance(step,dict) or step.get("phase")!="field" or step.get("label")!=label
+                or type(step.get("call")) is not int or not prior_call<step["call"]<=report["model_calls"]):
+            return False
+        prior_call=step["call"]
+    if case["completed"]:
+        return (code==0 and report.get("completed") is True
+                and type(report.get("steps")) is int and report["steps"]==touches
+                and report.get("completion_evidence")=="final-state-readback")
+    return (code==1 and report.get("completed") is False and
+            report.get("reason")=="terminal readback does not independently confirm every requested value")
+
+
+def stateful_acceptance(args,sid,*,model_actions=False):
     raw=(ROOT/"tests/stateful/holdout-v1.json").read_bytes()
     if hashlib.sha256(raw).hexdigest()!=STATEFUL_HASH:
         raise RuntimeError("stateful corpus changed")
+    cases=json.loads(raw)
+    if model_actions:
+        # Both cases require gestures. Keep the zero-touch baseline separate.
+        by_id={case["id"]:case for case in cases}
+        cases=[by_id["write-reopen"],by_id["write-fails"]]
     rows=[]
-    for case in json.loads(raw):
+    for case in cases:
         nonce=uuid.uuid4().hex
         row={"case":case["id"],"expected_completed":case["completed"],"success":False}
         try:
             launch_stateful(args,case,nonce,"start",sid)
             initial=verify_android(args,nonce) if args.serial else verify_ios(sid,nonce)
             if initial!=(0,0,case["touches"]==0): raise RuntimeError("invalid initial state receipt")
-            code,report,elapsed=run(args,case,sid,transition_only=False)
+            code,report,elapsed=run(args,case,sid,transition_only=False,model_actions=model_actions)
             observed,receipt=verify_stateful_fields(args,nonce,sid)
             # The controller never receives the expected values from the oracle.
             # Terminate and reopen the same nonce; the fixture must read stored values.
             launch_stateful(args,case,nonce,"reopen",sid)
             reopened,reopened_receipt=verify_stateful_fields(args,nonce,sid)
             actual_complete=report.get("completed") is True
-            outcome_ok=(code==0 and actual_complete and report.get("completion_evidence")=="final-state-readback"
-                        if case["completed"] else code!=0 and not actual_complete
-                        and "terminal readback" in report.get("reason",""))
+            if model_actions:
+                outcome_ok=model_action_outcome(case,code,report)
+                row.update(plan_source=report.get("plan_source"),model_steps=report.get("model_steps"),
+                           vision_calls=report.get("vision_calls"),dual_readback=report.get("dual_readback"),
+                           completion_evidence=report.get("completion_evidence"),reopened_receipt=reopened_receipt)
+            else:
+                outcome_ok=(code==0 and actual_complete and report.get("completion_evidence")=="final-state-readback"
+                            if case["completed"] else code!=0 and not actual_complete
+                            and "terminal readback" in report.get("reason",""))
             expected_receipt=(case["touches"],0,True)
             row.update(seconds=elapsed,agent_completed=actual_complete,touches=receipt[0],wrong=receipt[1],
                        observed=observed,reopened=reopened,model_calls=report.get("model_calls"),
                        reason=report.get("reason"),
                        success=outcome_ok and observed==case["expected"] and reopened==case["expected"]
                            and receipt==expected_receipt and reopened_receipt==expected_receipt)
-        except (RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
+        except (RuntimeError,ValueError,OSError,ET.ParseError,subprocess.SubprocessError) as error:
             row["error"]=str(error)[:240]
         rows.append(row)
-        print(json.dumps({"stateful_result":row}),flush=True)
+        print(json.dumps({"model_actions_result" if model_actions else "stateful_result":row}),flush=True)
     return all(r["success"] for r in rows)
+
+
+def model_actions_acceptance(args,sid):
+    passed=stateful_acceptance(args,sid,model_actions=True)
+    print(json.dumps({"platform":"android" if args.serial else "ios","model_actions_passed":passed}),flush=True)
+    return passed
 
 
 SCROLL_HASH="e13f730fd1c70a6cb8cba04de21aacf144b966335b59c7f2d8a356e4b4e6685d"
@@ -933,6 +998,17 @@ def foreground_recovery_acceptance(args,sid):
     return all(row["success"] for row in rows)
 
 
+def frozen_cases(args):
+    raw=(ROOT/f"tests/long/holdout-{args.suite}.json").read_bytes()
+    expected={"v1":"61a9d3a867019fb9b6a7eb0f1f1dd75c1552916c14801d145a87884da080acb6",
+        "v2":"a98ae4c6d0958bd8a158febde36c5b04ef12908b951c540c6d530605c59db433"}
+    if hashlib.sha256(raw).hexdigest()!=expected[args.suite]:
+        raise RuntimeError("frozen cases changed")
+    all_cases=json.loads(raw)
+    cases=[all_cases[args.case_index]] if args.case_index is not None else all_cases[args.shard*2:args.shard*2+2]
+    return cases[:1] if args.provider=="deepseek" else cases
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True)
@@ -946,20 +1022,20 @@ def main():
     p.add_argument("--contracts-dir",type=Path)
     p.add_argument("--suite",choices=["v1","v2"],default="v1")
     p.add_argument("--provider",choices=["local","deepseek"],default="local")
+    p.add_argument("--model-actions-only",action="store_true",
+                   help="only run local v2 shard 0 model-driven write and rejected-write checks")
     args=p.parse_args()
+    local_v2_first=not args.contracts_dir and args.provider=="local" and args.suite=="v2" and args.shard==0
+    if args.model_actions_only and not local_v2_first:
+        p.error("--model-actions-only requires --provider local --suite v2 --shard 0 without --contracts-dir")
+    if args.simulator and not args.fixture:
+        p.error("--simulator requires --fixture")
     args.key=os.environ.pop("POCKETDIVE_DEEPSEEK_KEY","")
     if args.contracts_dir and args.provider!="local":
         p.error("contract verification is offline")
     if args.provider=="deepseek" and not args.key:
         p.error("missing DeepSeek credential")
-    raw=(ROOT/f"tests/long/holdout-{args.suite}.json").read_bytes()
-    expected={"v1":"61a9d3a867019fb9b6a7eb0f1f1dd75c1552916c14801d145a87884da080acb6",
-        "v2":"a98ae4c6d0958bd8a158febde36c5b04ef12908b951c540c6d530605c59db433"}
-    if hashlib.sha256(raw).hexdigest()!=expected[args.suite]:
-        raise RuntimeError("frozen cases changed")
-    all_cases=json.loads(raw)
-    cases=[all_cases[args.case_index]] if args.case_index is not None else all_cases[args.shard*2:args.shard*2+2]
-    if args.provider=="deepseek": cases=cases[:1]
+    cases=[] if args.model_actions_only else frozen_cases(args)
     nonces=[uuid.uuid4().hex for _ in cases]
     sid=None
     wda_dir=None
@@ -975,6 +1051,8 @@ def main():
             prebuild_wda(args.simulator,wda_project(home),Path(wda_dir.name))
             sid=connect_ios_wda(args.simulator,Path(wda_dir.name),args.wda_launch)
             configure_ios_wda(sid)
+        if args.model_actions_only:
+            return int(not model_actions_acceptance(args,sid))
         for i,case in enumerate(cases):
             print("Starting frozen "+case["id"],flush=True)
             try:
@@ -996,9 +1074,10 @@ def main():
             print(json.dumps({"frozen_result":row}),flush=True)
         # Separate, small readback suite on the existing shard-0 simulator.
         # Never change or include it in the frozen click/performance scores.
-        if not args.contracts_dir and args.provider=="local" and args.suite=="v2" and args.shard==0:
+        if local_v2_first:
             stateful_ok=stateful_acceptance(args,sid)
             print(json.dumps({"stateful_suite_passed":stateful_ok}),flush=True)
+            model_ok=model_actions_acceptance(args,sid)
             scroll_ok=scroll_acceptance(args,sid)
             print(json.dumps({"scroll_suite_passed":scroll_ok}),flush=True)
             text_ok=text_smoke_acceptance(args,sid)
@@ -1009,7 +1088,7 @@ def main():
             print(json.dumps({"cross_app_passed":cross_ok}),flush=True)
             recovery_ok=foreground_recovery_acceptance(args,sid)
             print(json.dumps({"foreground_recovery_passed":recovery_ok}),flush=True)
-            stateful_ok=stateful_ok and scroll_ok and text_ok and agent_text_ok and cross_ok and recovery_ok
+            stateful_ok=stateful_ok and model_ok and scroll_ok and text_ok and agent_text_ok and cross_ok and recovery_ok
             if args.serial:
                 # Separate from the performance denominator. The controller
                 # must reject even a visually perfect but unsaved result.

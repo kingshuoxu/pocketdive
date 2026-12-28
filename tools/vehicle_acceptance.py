@@ -34,7 +34,7 @@ def observations(log, trial):
     return dict(zip(("fuel", "sort"), match.groups())), messages
 
 
-def run(serial, mode):
+def run(serial, mode, model_actions=False):
     def adb(*args):
         return subprocess.check_output(["adb", "-s", serial, *args], text=True, timeout=60)
 
@@ -57,6 +57,8 @@ def run(serial, mode):
                "--package", PACKAGE, "--capture", "native", "--authorize-sandbox",
                "--planner-model", "local-qwen", "--verify-persistence", "--seconds", "180",
                "--max-steps", "5", "--goal", SPOKEN if mode == "free" else EXPLICIT]
+    if model_actions:
+        command.append("--model-actions")
     if mode == "free":
         command.extend(["--goal-profile", "vehicle-filters"])
     fields, audit, result = None, None, {}
@@ -100,6 +102,13 @@ def run(serial, mode):
         passed = (requested and result.get("completed") is True and code == 0
                   and result.get("persistence_verified") is True
                   and result.get("completion_evidence") == "persisted-state-readback")
+    if model_actions:
+        passed = (passed and result.get("plan_source") == "model-actions"
+                  and result.get("model_calls", 0) >= len(expected_taps)
+                  and result.get("model_steps") == len(expected_taps)
+                  and result.get("vision_calls") == 0
+                  and [s["label"] for s in result.get("model_trace", [])] ==
+                      [label.casefold() for label in expected_taps])
     return dict(case=mode, success=passed and audit == expected_audit, audit=audit, result=result)
 
 
@@ -107,11 +116,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--case", choices=MODES, action="append")
+    parser.add_argument("--model-actions", action="store_true")
     args = parser.parse_args()
     ok = True
     for mode in args.case or MODES:
         try:
-            record = run(args.serial, mode)
+            record = run(args.serial, mode, args.model_actions)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             record = dict(case=mode, success=False, error=type(exc).__name__)
         print(json.dumps(record, ensure_ascii=False), flush=True)

@@ -24,6 +24,7 @@ from goal_language import compile_goal, unsafe_navigation
 from persistence import confirm, pipe_reader, ready_pipe
 from locator import label_key, ocr_labels
 from mjpeg import jpeg_parts
+from model_actions import ActionPlan
 from pocket_dive import (Android, IOSTestDevice, Latest, NoRedirect,
     AmbiguousVisualTarget, GestureDeliveryUnknown, InputFrameChanged, NativeOCRObservation, codec_agrees, decoder, endpoint,
     frame_from, norm, ocr, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
@@ -218,12 +219,17 @@ class LocalPlanner:
     """Local, fixed DeepSeek or user-selected HTTPS Chat Completions planner."""
     def __init__(self, url, model, vision_model=None, provider="local", max_calls=35,
                  allow_remote_vision=False, json_mode="json-object", key_env=None, require_model_plan=False,
-                 goal_profile=None):
+                 goal_profile=None, model_actions=False):
+        if model_actions and (provider != "local" or vision_model or json_mode != "json-object"):
+            raise SafeStop("model actions require a local text planner with structured output")
+        self.actions = ActionPlan(SafeStop) if model_actions else None
         self.goal_profile=goal_profile
         self.terminal=None
         self.provider=provider
         self.require_model_plan=require_model_plan
         self.plan_source="model-validated" if require_model_plan else "explicit-compiler"
+        if self.actions:
+            self.plan_source = "model-actions"
         self.model=model
         self.vision_model=vision_model
         self.max_calls=min(max_calls,12) if provider!="local" else max_calls
@@ -259,7 +265,7 @@ class LocalPlanner:
         self.criteria={}
         self.completed=set()
 
-    def _call(self,policy,state,frame=None,output=96):
+    def _call(self,policy,state,frame=None,output=96,*,choices=None):
         if self.calls>=self.max_calls:
             raise SafeStop("planner call budget exhausted")
         size=len(state.encode())+len(policy.encode())
@@ -284,6 +290,13 @@ class LocalPlanner:
                  "max_tokens":output,"response_format":{"type":"json_object"},
                  "messages":[{"role":"system","content":policy},{"role":"user","content":content}]}
         headers={"Content-Type":"application/json"}
+        if choices is not None:
+            # llama.cpp constrained decoding. The controller still validates
+            # the response, even when a server ignores the schema.
+            schema = {"type":"object", "required":["choice"], "additionalProperties":False,
+                      "properties":{"choice":{"type":"string","enum":[*choices, ""]}}}
+            payload["response_format"] = {"type":"json_schema",
+                "json_schema":{"name":"menu_choice","strict":True,"schema":schema}}
         if self.json_mode=="prompt-only":
             payload.pop("response_format",None)
         if self.key:
@@ -306,6 +319,10 @@ class LocalPlanner:
         # without model latency. A model remains available for navigation;
         # it cannot silently redefine the independently compiled goal.
         self.criteria,self.terminal=compile_operator_goal(goal,profile=self.goal_profile)
+        if self.actions:
+            self.actions = ActionPlan(SafeStop)
+            if not self.criteria:
+                raise SafeStop("model actions need explicit settings")
         if self.require_model_plan:
             self.criteria=validate_contract(self.propose_contract(goal),goal,profile=self.goal_profile)
         self.completed.clear()
@@ -335,6 +352,8 @@ Example: Set Paper size to Letter; Use Green for Ink; finish at Preview.
                                     if v == item.text and any(c.text == k for c in items)))
 
     def decision(self,goal,items,history,frame,vision=False):
+        if self.actions:
+            return self.actions.choose(self, items)
         # OCR and declarative constraints take precedence over a model call.
         hit=self.pick_criterion(items)
         if hit:
@@ -739,6 +758,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
              authorize=False,require_final_values=False,allow_scroll=False,recovery=None,
              read_persisted=None):
     end = time.monotonic()+seconds
+    if isinstance(planner, LocalPlanner) and planner.actions and (allow_scroll or recovery is not None):
+        raise SafeStop("model actions support only single-app taps")
     if read_persisted is not None and (not callable(read_persisted) or not authorize or
             not require_final_values or not isinstance(planner,(LocalPlanner,ContractPlanner))):
         raise SafeStop("persistence requires authorized strict field verification")
@@ -757,6 +778,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         wanted=terminal_label(goal,done_label) if authorize else None
     if hasattr(planner,"prepare"):
         planner.prepare(goal)
+    actions = planner.actions if isinstance(planner, LocalPlanner) else None
     history=[]
     stale=0
     applied=0
@@ -850,6 +872,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             result={"completed":True,"steps":applied,"evidence":wanted,"history":history,
                     "completion_evidence":"final-state-readback" if require_final_values else "transition-only",
                     "scrolls":scrolls,"persistence_verified":None}
+            if actions:
+                result.update(model_steps=len(actions.steps),model_trace=actions.steps)
             if read_persisted is not None:
                 device.assert_foreground()
                 return confirm(result,criteria,read_persisted,end)
@@ -894,6 +918,11 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                     raise SafeStop("scroll section not independently anchored")
                 # Refuse if either source sees the requested target, including
                 # a duplicate. Never scroll it out of view to resolve ambiguity.
+            elif actions:
+                anchored,observation = recognize_native(native,lang)
+                actions.corroborate(planner,items,anchored,item)
+                check_lossless_target(args,native,{"action":"tap","x":item.x,"y":item.y},
+                                      previous_native_ocr=observation)
             elif isinstance(planner,(LocalPlanner,ContractPlanner)) and (
                     sum(c.text in planner.criteria for c in items)>1 or
                     (isinstance(planner,LocalPlanner) and entry_candidates(planner,items,history))):
@@ -1033,6 +1062,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if reuse and not any(c.text==wanted for c in (*changed,*native_items)):
                 previous_video=(after,tuple(changed))
                 previous_native=native_observation
+            if actions:
+                actions.record(planner,items,item,changed,native_items)
             if kind=="tap" and hasattr(planner,"mark_verified"):
                 planner.mark_verified(items,item)
             history.append({kind:item.text,"new_labels":[c.text for c in changed][:16]})
@@ -1084,6 +1115,8 @@ def main():
                    help="require an independent nonce-bound, one-line JSON storage response on stdin")
     p.add_argument("--done-label")
     p.add_argument("--planner-model")
+    p.add_argument("--model-actions",action="store_true",
+                   help="require an independently checked local model choice for each tap")
     p.add_argument("--require-model-plan",action="store_true",help="require model extraction to exactly match the independent explicit goal compiler")
     p.add_argument("--goal-contract",type=Path,help="validated unordered goal contract; completely offline execution")
     p.add_argument("--provider",choices=["local","deepseek","openai-compatible"],default="local")
@@ -1104,6 +1137,10 @@ def main():
     p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
     p.add_argument("--transition-only",action="store_true",help="legacy synthetic click-receipt benchmark; does not prove final values")
     args=p.parse_args()
+    if args.model_actions and (not args.planner_model or args.provider != "local" or args.vision_model
+            or args.goal_contract or args.allow_scroll or args.allow_app_switch or args.allow_text
+            or args.allow_foreground_recovery or args.json_mode != "json-object"):
+        p.error("model actions require a local text planner and single-app tap mode")
     if (args.goal_profile or args.verify_persistence) and (
             args.allow_app_switch or args.allow_foreground_recovery or args.allow_text or args.transition_only):
         p.error("profiles and persistence require strict single-app mode")
@@ -1178,7 +1215,8 @@ def main():
         if not args.planner_model:
             p.error("specify --planner-model or --goal-contract")
         planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
-                             args.allow_remote_vision,args.json_mode,args.api_key_env,args.require_model_plan,args.goal_profile)
+                             args.allow_remote_vision,args.json_mode,args.api_key_env,args.require_model_plan,args.goal_profile,
+                             model_actions=args.model_actions)
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()
@@ -1201,7 +1239,9 @@ def main():
     except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as error:
         if isinstance(device,IOSTestDevice):
             print(json.dumps({"ios_profile":device.timing_report()}),flush=True)
-        print(json.dumps({"completed":False,"reason":str(error),
+        action_report = ({"plan_source":planner.plan_source,"model_steps":len(planner.actions.steps),
+                          "model_trace":planner.actions.steps} if args.model_actions else {})
+        print(json.dumps({**action_report,"completed":False,"reason":str(error),
                           "persistence_verified":False if args.verify_persistence else None,"model_calls":planner.calls,
                           "vision_calls":planner.vision_calls,"usage":planner.usage},ensure_ascii=False),flush=True)
         return 1
