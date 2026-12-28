@@ -771,7 +771,7 @@ def scroll_evidence(anchor,prior,prior_native,video,native):
 
 def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label=None, emit=print,
              authorize=False,require_final_values=False,allow_scroll=False,recovery=None,
-             read_persisted=None):
+             read_persisted=None,read_diagnostics=None):
     end = time.monotonic()+seconds
     if isinstance(planner, LocalPlanner) and planner.actions and (allow_scroll or recovery is not None):
         raise SafeStop("model actions support only single-app taps")
@@ -825,13 +825,38 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if read_timeouts>2 or time.monotonic()>=end:
             raise SafeStop("OCR observation budget exhausted; no new gesture") from error
 
+    def retry_android_read(error,stage):
+        # Only a known, read-only command on this device is eligible. Do
+        # not catch an action timeout, mismatched foreground or bad image.
+        nonlocal read_timeouts
+        cmd=error.cmd
+        if not isinstance(device,Android) or not isinstance(cmd,(tuple,list)):
+            raise error
+        if list(cmd)==device.prefix+["shell","dumpsys","window","windows"]:
+            kind="foreground-timeout"
+        elif list(cmd)==device.prefix+["exec-out","screencap","-p"]:
+            kind="screenshot-timeout"
+        else:
+            raise error
+        read_timeouts+=1
+        if read_diagnostics is not None:
+            key=stage+"-"+kind
+            read_diagnostics[key]=read_diagnostics.get(key,0)+1
+        emit(json.dumps({"android_read_timeout":stage,"kind":kind,"attempt":read_timeouts,"step":applied}))
+        if read_timeouts>2 or time.monotonic()>=end:
+            raise SafeStop("Android observation budget exhausted; no new gesture") from error
+
     while time.monotonic()<end and applied<=max_steps:
         if recovery is not None and recovery.before_observe(source,end):
             previous_video=previous_native=None
         if hasattr(source,"between_steps"):
             source.between_steps()
-        device.assert_foreground()
-        _, frame = measure("decision_frame_acquire",fresh,source)
+        try:
+            device.assert_foreground()
+            _, frame = measure("decision_frame_acquire",fresh,source)
+        except subprocess.TimeoutExpired as error:
+            retry_android_read(error,"before-decision")
+            continue
         prior_video,prior_native=previous_video,previous_native
         # Consume once: retries must capture and recognize independently.
         previous_video=previous_native=None
@@ -855,7 +880,11 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if wanted and sum(c.text==wanted for c in items)==1:
             if not require_final_values and hasattr(planner,"criteria") and set(planner.criteria)!=planner.completed:
                 raise SafeStop("terminal visible but requested criteria remain unverified")
-            native = device.screenshot()
+            try:
+                native = device.screenshot()
+            except subprocess.TimeoutExpired as error:
+                retry_android_read(error,"terminal-native")
+                continue
             if not codec_agrees(frame,native):
                 raise SafeStop("completion screen changed")
             native_words=None
@@ -922,7 +951,11 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 if not region or sum(c.region==region for c in dup)!=1:
                     raise SafeStop("ambiguous target; explicit unique region required")
                 args.target_region=region
-        native = device.screenshot()
+        try:
+            native = device.screenshot()
+        except subprocess.TimeoutExpired as error:
+            retry_android_read(error,"before-input-native")
+            continue
         if not codec_agrees(frame,native):
             stale+=1
             if stale>=3: raise SafeStop("screen continually changes; no gesture")
@@ -976,11 +1009,17 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         # Do not perform the same expensive capture twice. Android retains
         # its existing checks because its adapter does not re-capture.
         if not ios:
-            if device.screenshot()!=native:
-                stale+=1
-                if stale>=3: raise SafeStop("screen changed repeatedly before input")
+            try:
+                if device.screenshot()!=native:
+                    stale+=1
+                    if stale>=3: raise SafeStop("screen changed repeatedly before input")
+                    continue
+                device.assert_foreground()
+            except subprocess.TimeoutExpired as error:
+                # Discard even a previously anchored proposal. The next
+                # decision requires a new frame and a fresh foreground.
+                retry_android_read(error,"before-dispatch")
                 continue
-            device.assert_foreground()
         if time.monotonic()>=end:
             raise SafeStop("task deadline reached before input")
         scroll_before_native=tuple(native_items) if kind=="scroll" else ()
@@ -1043,9 +1082,15 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                     actions and require_final_values and actions.next_field(planner,items,item,changed))):
                 rejected["old_state"]+=1
                 continue
-            if not ios:
-                device.assert_foreground()
-            now=device.screenshot()
+            try:
+                if not ios:
+                    device.assert_foreground()
+                now=device.screenshot()
+            except subprocess.TimeoutExpired as error:
+                # Stay in the post-input verification loop. No path back
+                # to dispatch until this transition is proven.
+                retry_android_read(error,"after-input")
+                continue
             if not codec_agrees(after,now):
                 rejected["visual_mismatch"]+=1
                 continue
