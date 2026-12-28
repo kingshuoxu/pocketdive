@@ -163,6 +163,57 @@ class RecoveryTest(unittest.TestCase):
                 controller.before_observe(Mock(),time.monotonic()+30)
             self.assertEqual(controller.recoveries,0)
 
+    def test_status_bar_recheck_requires_three_identical_full_frames_and_fresh_proof(self):
+        from pocket_dive import Android,Frame
+        def changed(row,value):
+            data=bytearray([1]*96)
+            data[row*12]=value
+            return Frame(4,8,bytes(data))
+        old=Frame(4,8,bytes(96))
+        first=Frame(4,8,bytes([1])*96)
+        tick=changed(0,2)
+        for case in ("stable","content","bar-absent","motion","second-tick","receipt",
+                     "geometry","new-geometry","new-receipt","ocr","codec","deadline"):
+            with self.subTest(case=case):
+                device=Android("emulator-5554","com.example.pocketdive")
+                device.assert_foreground=Mock(side_effect=[RuntimeError("other foreground"),None,None])
+                frames=[first,changed(1,2) if case=="content" else tick,
+                        changed(0,3) if case=="motion" else tick,
+                        changed(0,4) if case=="second-tick" else tick]
+                device.screenshot=Mock(side_effect=frames)
+                c=ForegroundRecovery(device,SimpleNamespace(assert_foreground=Mock()),"eng",NONCE,Mock())
+                cp=Checkpoint((NONCE,1,0),old,SIG,SIG)
+                c.checkpoint=cp
+                c.checkpoint_geometry={"layout_proof":{"old":1}}
+                original={"layout_proof":{"bar":None if case=="bar-absent" else [0,0,4,1]}}
+                def receipt(i):
+                    if (i==1 and case=="receipt") or (i==2 and case=="new-receipt"):
+                        return (NONCE,2,0),original
+                    if (i==1 and case=="geometry") or (i==2 and case=="new-geometry"):
+                        return cp.receipt,{"different":True}
+                    return cp.receipt,original
+                c.observe_receipt=Mock(side_effect=[receipt(i) for i in range(3)])
+                ocr=[LABELS,LABELS,LABELS,[] if case=="ocr" else LABELS]
+                source=Mock()
+                now=lambda:100 if case=="deadline" and device.screenshot.call_count>=2 else 0
+                with patch("recovery.activate_prepared_app") as act,patch("recovery.time.monotonic",side_effect=now), \
+                     patch("recovery.verified_status_inset_change",return_value=True), \
+                     patch("recovery.fresh",side_effect=[(1,first),(2,tick)]) as acquire, \
+                     patch("recovery.codec_agrees",side_effect=[True,case!="codec"]), \
+                     patch("recovery.candidates",side_effect=ocr) as recognize:
+                    if case=="stable":
+                        self.assertTrue(c.before_observe(source,60))
+                        self.assertEqual((device.screenshot.call_count,recognize.call_count,c.observe_receipt.call_count),(4,4,3))
+                    else:
+                        with self.assertRaises(SafeStop):
+                            c.before_observe(source,60)
+                self.assertEqual(c.recoveries,int(case=="stable"))
+                self.assertIs(c.checkpoint,cp)
+                retry=case in ("stable","motion","second-tick","new-geometry","new-receipt","ocr","codec")
+                self.assertEqual((c.status_bar_rechecks,acquire.call_count),(int(retry),1+int(retry)))
+                act.assert_called_once()
+                source.open.assert_called_once()
+
     def test_changed_row_diagnostic_is_not_a_pixel_tolerance(self):
         from pocket_dive import Frame
         from recovery import pixel_change_summary
