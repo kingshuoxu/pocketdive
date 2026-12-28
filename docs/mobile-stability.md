@@ -27,6 +27,14 @@ An uncertain input or app switch is never replayed. Per-case diagnostics
 report the failed stage, error class or bounded observation counts without
 logging unsanitized controller exceptions or user input.
 
+In the separate Android interruption tests, a proven status-bar reflow can
+be followed by a clock tick during the final read. If the receipt and layout
+are unchanged and the new pixels are confined to that inert system bar, the
+controller may reacquire evidence once. It requires three identical full
+screenshots including the bar, fresh video, both OCR results, the layout
+and the original receipt. A second change or any content change stops the
+recovery. The original checkpoint and single activation budget stay intact.
+
 The CLI mode for an already prepared test device is
 `--suite stability --shard 0 --provider local` on the normal simulator
 command in the workflow. Use the workflow for provisioning and cleanup.

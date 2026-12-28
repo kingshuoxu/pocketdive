@@ -1027,6 +1027,7 @@ def foreground_recovery_acceptance(args,sid):
                        settle_mismatches=report.get("settle_mismatches"),last_pixel_change=report.get("last_pixel_change"),
                        verified_steps=report.get("verified_steps"),recovery_evidence=report.get("recovery_evidence"),
                        failure_phase=report.get("failure_phase"),read_failures=report.get("read_failures"),
+                       status_bar_rechecks=report.get("status_bar_rechecks"),
                        reopened=values,native_counts=actual,
                        other_reopened=retained,other_counts=other_count,agent_seconds=report.get("seconds"),
                        success=outcome and injections==case["interrupt_after"]
