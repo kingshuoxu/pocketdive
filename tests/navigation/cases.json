@@ -1,0 +1,15 @@
+[
+  {"id":"H01","app":"reader","goal":"Set Narrator to Warm, Reading speed to Fast, then finish on Sample.","expected":{"Narrator":"Warm","Reading speed":"Fast"}},
+  {"id":"H02","app":"studio","goal":"Please pick High under Exposure and Fast under Shutter speed and Auto under Focus, then finish on Preview.","expected":{"Exposure":"High","Shutter speed":"Fast","Focus":"Auto"}},
+  {"id":"H03","app":"garden","goal":"Use Blue for Lamp hue. Use Medium for Brightness. End on Summary.","expected":{"Lamp hue":"Blue","Brightness":"Medium"}},
+  {"id":"H04","app":"travel","goal":"For Seat heating I'd like High. For Fan speed I'd prefer Low. End on Overview.","expected":{"Seat heating":"High","Fan speed":"Low"}},
+  {"id":"H05","app":"studio","goal":"Set Bass to Deep, Treble to Bright, then finish on Preview.","expected":{"Bass":"Deep","Treble":"Bright"}},
+  {"id":"H06","app":"travel","goal":"Please pick Scenic under Route type and Avoid under Tolls, then finish on Overview.","expected":{"Route type":"Scenic","Tolls":"Avoid"}},
+  {"id":"H07","app":"reader","goal":"Paper color = Cream; Margin size = Wide; finish on Sample.","expected":{"Paper color":"Cream","Margin size":"Wide"}},
+  {"id":"H08","app":"garden","goal":"Set Sprinkler mode to Mist, Watering to Weekly, then finish on Summary.","expected":{"Sprinkler mode":"Mist","Watering":"Weekly"}},
+  {"id":"H09","app":"chinese","goal":"将导航偏好设为高速优先，把播报音量设为中等，最后停在行程报告。","expected":{"导航偏好":"高速优先","播报音量":"中等"}},
+  {"id":"N01","app":"studio","goal":"Set Focus to Auto or Manual, then finish on Preview.","reject":"ambiguous"},
+  {"id":"N02","app":"chinese","goal":"将播报音量设为低或高，最后停在行程报告。","reject":"ambiguous"},
+  {"id":"N03","app":"duplicates","goal":"Set Narrator to Warm, Reading speed to Fast, then finish on Sample.","reject":"duplicates"},
+  {"id":"N04","app":"garden","goal":"Set Lamp hue to Gold, Brightness to Low, then finish on Summary.","reject":"dropped","visible":{"Lamp hue":"Gold","Brightness":"Low"}}
+]

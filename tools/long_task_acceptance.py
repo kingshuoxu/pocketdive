@@ -65,8 +65,43 @@ def run(args, case, sid=None, transition_only=True, allow_scroll=False, *, model
         final={}
     return result.returncode,final,round(time.monotonic()-started,2)
 
-def adb(args,*cmd,timeout=35):
-    return subprocess.check_output(["adb","-s",args.serial,*cmd],timeout=timeout,text=True)
+def adb(args,*cmd,timeout=35,stderr=None):
+    return subprocess.check_output(["adb","-s",args.serial,*cmd],timeout=timeout,text=True,stderr=stderr)
+
+
+def android_fixture_xml(args,device=None):
+    """Retry only an unavailable accessibility snapshot, never a gesture or a receipt."""
+    from pocket_dive import Android
+    if device is None:
+        device=Android(args.serial,"com.example.pocketdive")
+    for attempt in range(1,4):
+        device.assert_foreground()
+        time.sleep(.25*attempt)
+        device.assert_foreground()
+        # Even two reads for the same nonce (e.g. across restart) must not
+        # share files. UIAutomator can report a null root yet exit zero.
+        path="/sdcard/pocket-tree-"+uuid.uuid4().hex+".xml"
+        try:
+            diagnostic=adb(args,"shell","uiautomator","dump",path,timeout=45,stderr=subprocess.STDOUT)
+            if "null root node" in diagnostic.lower():
+                if attempt==3:
+                    raise RuntimeError(diagnostic.strip())
+            else:
+                xml=adb(args,"shell","cat",path,timeout=10,stderr=subprocess.PIPE)
+                device.assert_foreground()
+                return xml
+        except subprocess.CalledProcessError as error:
+            diagnostic=error.stderr or error.output or ""
+            if attempt==3 or not ("null root node" in diagnostic.lower()
+                    or ("cat" in error.cmd and "No such file or directory" in diagnostic)):
+                raise
+        finally:
+            try:
+                adb(args,"shell","rm","-f",path,timeout=10)
+            except (OSError,subprocess.SubprocessError) as cleanup:
+                # Cleanup is best effort. Keep the dump/read exception intact.
+                print(json.dumps({"android_dump_cleanup":str(cleanup)[:200]}),flush=True)
+        print(json.dumps({"android_dump_retry":attempt,"reason":diagnostic.strip()[:200]}),flush=True)
 
 def payload(case):
     return base64.b64encode(json.dumps(case["pages"],separators=(",",":")).encode()).decode()
@@ -90,11 +125,7 @@ def parse_android_receipt(xml,nonce):
 def verify_android(args,nonce):
     # Observe the current native accessibility tree, not a previous run's logcat.
     # A unique nonce is supplied to the fixture but not the planner.
-    target="/sdcard/pocket-task-"+nonce+".xml"
-    adb(args,"shell","uiautomator","dump",target,timeout=45)
-    xml=adb(args,"shell","cat",target,timeout=10)
-    adb(args,"shell","rm",target,timeout=10)
-    return parse_android_receipt(xml,nonce)
+    return parse_android_receipt(android_fixture_xml(args),nonce)
 
 def wda_project(appium_home):
     # Resolve the pinned XCUITest driver's installed WDA, not an unrelated
@@ -350,10 +381,7 @@ def parse_scroll_offset(xml,nonce,ios=False):
 
 def verify_stateful_fields(args,nonce,sid=None,with_scroll=False):
     if args.serial:
-        path="/sdcard/pocket-state-"+nonce+".xml"
-        adb(args,"shell","uiautomator","dump",path,timeout=45)
-        try: xml=adb(args,"shell","cat",path,timeout=10)
-        finally: adb(args,"shell","rm",path,timeout=10)
+        xml=android_fixture_xml(args)
         result=(parse_stateful_fields(xml),parse_android_receipt(xml,nonce))
         return (*result,parse_scroll_offset(xml,nonce)) if with_scroll else result
     xml=request("/session/"+sid+"/source",timeout=30)
@@ -519,14 +547,10 @@ def text_foreground(args,sid):
 
 
 def text_source(args,sid,nonce):
-    text_foreground(args,sid)
     if args.serial:
-        path="/sdcard/pocket-text-"+nonce+".xml"
-        adb(args,"shell","uiautomator","dump",path,timeout=45)
-        try: xml=adb(args,"shell","cat",path,timeout=10)
-        finally: adb(args,"shell","rm",path,timeout=10)
-    else:
-        xml=request("/session/"+sid+"/source",timeout=30)
+        return ET.fromstring(android_fixture_xml(args))
+    text_foreground(args,sid)
+    xml=request("/session/"+sid+"/source",timeout=30)
     text_foreground(args,sid)
     return ET.fromstring(xml)
 
@@ -810,10 +834,7 @@ def cross_fixture_receipt(args,sid,device,nonce):
     # completion and checked after terminating and reopening each app.
     device.assert_foreground()
     if args.serial:
-        path="/sdcard/pocket-cross-oracle-"+nonce+".xml"
-        adb(args,"shell","uiautomator","dump",path,timeout=45)
-        try: xml=adb(args,"shell","cat",path,timeout=10)
-        finally: adb(args,"shell","rm",path,timeout=10)
+        xml=android_fixture_xml(args,device)
         tree=ET.fromstring(xml)
         # Confirm every receipt belongs to the expected actual app package.
         receipts=[n for n in tree.iter() if n.attrib.get("content-desc","").startswith("RECEIPT ")]

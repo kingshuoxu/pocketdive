@@ -353,7 +353,7 @@ Example: Set Paper size to Letter; Use Green for Ink; finish at Preview.
 
     def decision(self,goal,items,history,frame,vision=False):
         if self.actions:
-            return self.actions.choose(self, items)
+            return self.actions.choose(self, items, frame)
         # OCR and declarative constraints take precedence over a model call.
         hit=self.pick_criterion(items)
         if hit:
@@ -603,6 +603,12 @@ def transition_evidence(planner, prior, tapped, video_items, native_items, wante
             # another gesture or claims success from a transition alone.
             return "terminal-readback-anchor"
     if any(c.text==tapped.text for c in (*video_items,*native_items)):
+        if allow_terminal_readback and isinstance(planner,LocalPlanner) and planner.actions and v_sig==n_sig:
+            left = planner.actions.next_field(planner,prior,tapped,video_items)
+            right = planner.actions.next_field(planner,prior,tapped,native_items)
+            if left and right and all(a.text==b.text and abs(a.x-b.x)<=12 and abs(a.y-b.y)<=12
+                                      for a,b in zip(left,right)):
+                return "independent-field-change"
         return None
     if v_sig==n_sig:
         return "exact"
@@ -920,7 +926,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 # a duplicate. Never scroll it out of view to resolve ambiguity.
             elif actions:
                 anchored,observation = recognize_native(native,lang)
-                actions.corroborate(planner,items,anchored,item)
+                actions.corroborate(planner,items,anchored,item,frame,native)
                 check_lossless_target(args,native,{"action":"tap","x":item.x,"y":item.y},
                                       previous_native_ocr=observation)
             elif isinstance(planner,(LocalPlanner,ContractPlanner)) and (
@@ -1021,7 +1027,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 continue
             strict_terminal=(require_final_values and wanted and wanted not in before
                              and sum(c.text==wanted for c in changed)==1)
-            if (signature(changed)==before or (kind=="tap" and not strict_terminal and any(c.text==item.text for c in changed))):
+            repeated = kind=="tap" and not strict_terminal and any(c.text==item.text for c in changed)
+            if signature(changed)==before or (repeated and not (
+                    actions and require_final_values and actions.next_field(planner,items,item,changed))):
                 rejected["old_state"]+=1
                 continue
             if not ios:
@@ -1064,7 +1072,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 previous_native=native_observation
             if actions:
                 actions.record(planner,items,item,changed,native_items)
-            if kind=="tap" and hasattr(planner,"mark_verified"):
+            elif kind=="tap" and hasattr(planner,"mark_verified"):
                 planner.mark_verified(items,item)
             history.append({kind:item.text,"new_labels":[c.text for c in changed][:16]})
             if recovery is not None:
