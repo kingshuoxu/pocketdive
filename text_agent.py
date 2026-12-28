@@ -306,7 +306,10 @@ class TextIO:
         initial=form
         reference=still
         observed=[reference]
-        for _ in range(5):
+        # Each re-observation needs a subsequent lossless guard. An iOS
+        # guard failure precedes dispatch, including on the final pass.
+        guard_limit=6 if self.ios else 5
+        for attempt in range(guard_limit):
             self.deadline()
             box=form.save if key=="save" else form.fields[key].control
             x,y=box.center()
@@ -338,6 +341,8 @@ class TextIO:
                 if matched is True: self.note("caret-alternate-exact-match")
                 return
             self.note("pre-click-pixels-changed")
+            if attempt+1==guard_limit:
+                break
             form=self.native()
             if form!=initial: raise TextStop("native-form-changed-before-click")
             frame,now=self.read(self.pair)
@@ -345,6 +350,24 @@ class TextIO:
             label=form.save if key=="save" else form.fields[key].label
             protected=Box(min(box.x1,label.x1),min(box.y1,label.y1),
                           max(box.x2,label.x2),max(box.y2,label.y2))
+            resampled=False
+            if self.ios and focused is not None:
+                # WDA's guard and the slower paired capture can repeatedly
+                # land on opposite halves of the blink. A duplicate is not
+                # a new phase. Stagger at most two independent observations,
+                # never storing or accepting the frame rejected by the guard.
+                for delay in (.11,.27):
+                    if now not in observed:
+                        break
+                    if self.native()!=initial:
+                        raise TextStop("native-form-changed-before-click")
+                    self.deadline()
+                    time.sleep(delay)
+                    self.note("ios-caret-resample")
+                    resampled=True
+                    frame,now=self.read(self.pair)
+                if resampled and self.native()!=initial:
+                    raise TextStop("native-form-changed-before-click")
             if caret_only_change(reference,now,focused,protected):
                 # Carets may have several rendered phases. Retain only
                 # actual, independently corroborated full native frames whose
@@ -352,9 +375,11 @@ class TextIO:
                 # never a chain of tolerances. All observations are for this
                 # one unchanged form and click. The hardware compares exact
                 # RGB to one frame, including every pixel outside the caret.
-                if self.native()!=initial:
+                if not resampled and self.native()!=initial:
                     raise TextStop("native-form-changed-before-click")
                 if now not in observed:
+                    if resampled:
+                        self.note("ios-caret-new-phase")
                     if len(observed)==4:
                         # Keep the original anchor and most recent phases.
                         observed.pop(1)

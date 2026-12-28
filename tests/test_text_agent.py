@@ -469,3 +469,78 @@ class IOSFocusTest(unittest.TestCase):
         self.io.type.assert_not_called()
         self.assertEqual(result["save_attempts"],0)
         self.assertEqual(self.io.diagnostics,{"ios-focus-dispatch":1})
+
+    def _blinking_note(self):
+        """The video/native pairs are independent of the last-moment guard."""
+        from unittest.mock import Mock
+        from pocket_dive import Frame
+        self.io.native.return_value=self.on
+        self.io.pair=Mock(return_value=(self.frame,self.frame))
+        self.clicks=[]
+        def request(path,body=None,**kwargs):
+            if path=="/window/rect": return self.rect
+            if path=="/elements":
+                self.assertEqual(body["value"],self.on.fields["title"].id)
+                return [self.element]
+            if path=="/element/bound-id/attribute/hittable": return True
+            self.assertEqual(path,"/element/bound-id/click")
+            self.clicks.append(path)
+        self.device.request.side_effect=request
+        a=self.frame
+        rgb=bytearray(a.rgb)
+        for y in range(116,128): rgb[(y*a.width+80)*3]=230
+        b=Frame(a.width,a.height,bytes(rgb))
+        self.device.screenshot.return_value=b
+        return a,b
+
+    def test_repeated_phase_then_new_pair_permits_one_exact_field_click(self):
+        a,b=self._blinking_note()
+        self.io.pair.side_effect=[(a,a),(a,a),(b,b)]
+        with patch("text_agent.labels",side_effect=AssertionError("caret stays inside Note")):
+            self.io.click(self.on,a,"title")
+        self.assertEqual(len(self.clicks),1)
+        self.assertEqual(self.io.diagnostics["ios-caret-resample"],2)
+        self.assertEqual(self.io.diagnostics["ios-caret-new-phase"],1)
+
+    def test_unseen_guard_phase_cannot_authorize_a_click(self):
+        a,_=self._blinking_note()
+        with self.assertRaisesRegex(TextStop,"pixel-freshness-exhausted"):
+            self.io.click(self.on,a,"title")
+        self.assertFalse(self.clicks)
+        self.assertGreater(self.io.diagnostics["ios-caret-resample"],0)
+        self.assertLessEqual(self.io.diagnostics["ios-caret-resample"],10)
+        self.assertEqual(self.io.diagnostics.get("ios-caret-new-phase",0),0)
+
+    def test_form_change_during_extra_caret_sample_stops_before_click(self):
+        a,b=self._blinking_note()
+        def pair():
+            if self.io.pair.call_count==1: return a,a
+            self.io.native.return_value=replace(self.on,nonce="b"*32)
+            return b,b
+        self.io.pair.side_effect=pair
+        with self.assertRaisesRegex(TextStop,"native-form-changed"):
+            self.io.click(self.on,a,"title")
+        self.assertFalse(self.clicks)
+
+    def test_resample_outside_caret_needs_both_ocr_anchors(self):
+        from pocket_dive import Frame
+        a,_=self._blinking_note()
+        changed=Frame(a.width,a.height,b"\xff"+a.rgb[1:])
+        self.device.screenshot.return_value=changed
+        self.io.pair.side_effect=[(a,a),(changed,changed)]
+        with patch("text_agent.labels",side_effect=[[("title",*A.center())],[]]) as recognize, \
+             self.assertRaisesRegex(TextStop,"visual-anchor-changed"):
+            self.io.click(self.on,a,"title")
+        self.assertEqual(recognize.call_count,2)
+        self.assertFalse(self.clicks)
+        self.assertEqual(self.io.diagnostics.get("ios-caret-new-phase",0),0)
+
+    def test_final_corroborated_group_has_one_more_exact_guard(self):
+        a,b=self._blinking_note()
+        def pair():
+            if self.device.screenshot.call_count<5: return a,a
+            return b,b
+        self.io.pair.side_effect=pair
+        self.io.click(self.on,a,"title")
+        self.assertEqual(self.device.screenshot.call_count,6)
+        self.assertEqual(len(self.clicks),1)
