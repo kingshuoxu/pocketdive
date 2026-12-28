@@ -366,7 +366,17 @@ class TextIO:
             else:
                 if element is not None:
                     self.note("ios-focus-dispatch")
-                    self.device.request(element+"/click",{},timeout=30)
+                    if form.focus=="none":
+                        # Opening the keyboard is different from moving an
+                        # existing responder. Use one short native press on
+                        # the verified element, never a fallback tap.
+                        self.note("ios-initial-press")
+                        self.device.request("/execute/sync",{
+                            "script":"mobile: touchAndHold",
+                            "args":[{"elementId":element.rsplit("/",1)[-1],"duration":.14}]
+                        },timeout=30)
+                    else:
+                        self.device.request(element+"/click",{},timeout=30)
                 if matched is True: self.note("caret-alternate-exact-match")
                 return
             self.note("pre-click-pixels-changed")

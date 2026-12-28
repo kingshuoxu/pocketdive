@@ -22,6 +22,12 @@ expected values or the native verification counters from the harness.
   focus dispatches and confirmations, two inputs and one save. The original
   fixture checks the two values and native counters again on reopen.
 
+With no active iOS responder, the first field receives one 140 ms native
+press by element ID. Moving between fields uses a single element click.
+Neither a successful WebDriver response nor a visible keyboard authorizes
+typing. The expected editing event and unchanged form must be observed
+again. Missing focus or uncertain delivery never triggers a fallback tap.
+
 When the iOS guard rejects a frame before dispatch and a fresh video and
 screenshot pair repeats an already known caret phase, the controller takes
 up to two more pairs at unequal intervals. It checks the native form between
