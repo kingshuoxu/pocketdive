@@ -53,6 +53,8 @@ python3 pocket_dive.py --serial YOUR_SERIAL --package com.example.yourtestapp \
 
 在隔离测试应用中，增加 `--model-actions` 可让本机文本模型逐步选择可见控件。每次点击前都要用独立截图复核，模型选错时不会自动改点其他按钮。用 `model_trace` 复查每个已验证的动作。运行方式和边界见[逐步模型规划与端到端测试](docs/model-actions.md)。
 
+[移动端稳定性验证](docs/mobile-stability.md)在 Android 和 iOS 模拟器上分别连续运行 20 次跨应用设置和多字段输入，逐次核对重开后的值与原生操作计数。
+
 ### 自带大模型（BYOM）
 
 用户可以自选 OpenAI-compatible Chat Completions 服务，包括本机 Ollama/LM Studio 或自己的 HTTPS API 服务。模型名和 Base URL 由用户配置，PocketDive 不内置任何 API Key，不需要在 GitHub 增加 Secret。

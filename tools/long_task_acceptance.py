@@ -730,13 +730,30 @@ def text_agent_receipt(tree,nonce,ios,keys):
     return fields,int(receipt[1]),int(focus[1])
 
 
-def text_agent_acceptance(args,sid):
+STABILITY_ROUNDS = 20
+
+
+def selected_trials(raw, target=None):
+    """Keep the frozen input order, or exercise one pinned case with fresh state each time."""
+    cases=json.loads(raw)
+    if target is None:
+        return cases
+    selected=[c for c in cases if c["id"]==target]
+    if len(selected)!=1:
+        raise RuntimeError("stability case missing or duplicated")
+    return selected * STABILITY_ROUNDS
+
+
+def text_agent_acceptance(args,sid,*,stability=False):
     raw=(ROOT/"tests/text-agent/holdout-v1.json").read_bytes()
     if hashlib.sha256(raw).hexdigest()!=TEXT_AGENT_HASH: raise RuntimeError("text agent corpus changed")
     results=[]
-    for case in json.loads(raw):
+    cases=selected_trials(raw,"multi-field-reordered" if stability else None)
+    for index,case in enumerate(cases,1):
         nonce=uuid.uuid4().hex
         row={"case":case["id"],"success":False}
+        if stability:
+            row.update(iteration=index,trial=nonce)
         started=time.monotonic()
         try:
             text_launch(args,sid,nonce,None,"start",case["fields"])
@@ -780,8 +797,8 @@ def text_agent_acceptance(args,sid):
                          and report.get("input_attempts")==case["inputs"] and report.get("save_attempts")==case["writes"]
                          and report.get("steps")==2*case["inputs"]+case["writes"]
                          and focuses==case["inputs"] and values==case["expected"])
-        except (RuntimeError,ValueError,OSError,KeyError,IndexError,subprocess.SubprocessError):
-            row["error"]="text-agent-harness-unverified"
+        except (RuntimeError,ValueError,OSError,KeyError,IndexError,ET.ParseError,subprocess.SubprocessError) as exc:
+            row.update(error="text-agent-harness-unverified",error_kind=type(exc).__name__)
         row["seconds"]=round(time.monotonic()-started,2)
         results.append(row)
         print(json.dumps({"text_agent_result":row}),flush=True)
@@ -857,7 +874,7 @@ def cross_fixture_receipt(args,sid,device,nonce):
     return readback,receipt
 
 
-def cross_app_acceptance(args,sid):
+def cross_app_acceptance(args,sid,*,stability=False):
     from cross_app import app_map
     from pocket_dive import Android,IOSTestDevice
     raw=(ROOT/"tests/cross-app/holdout-v1.json").read_bytes()
@@ -865,10 +882,13 @@ def cross_app_acceptance(args,sid):
     ids=app_map(bool(args.serial))
     install_secondary_fixture(args)
     rows=[]
-    for case in json.loads(raw):
+    cases=selected_trials(raw,"two-app-multi-setting" if stability else None)
+    for index,case in enumerate(cases,1):
         row={"case":case["id"],"success":False}
         start=time.monotonic()
         nonces={alias:uuid.uuid4().hex for alias in ids}
+        if stability:
+            row.update(iteration=index,trial=nonces["atlas"],secondary_trial=nonces["beacon"])
         try:
             # Prepare the two independent starting states; the first app in
             # the goal is foreground at CLI start. No gestures or expected
@@ -894,7 +914,9 @@ def cross_app_acceptance(args,sid):
             # confirmation or the independent reopened-value oracle fails.
             row.update(completed=report.get("completed"),reason=report.get("reason"),
                        apps=report.get("completed_apps"),switches=report.get("switches"),
-                       switch_attempts=report.get("switch_attempts"),agent_seconds=report.get("seconds"))
+                       failure_phase=report.get("failure_phase"),error_kind=report.get("error_kind"),
+                       read_diagnostics=report.get("read_diagnostics"),agent_seconds=report.get("seconds"),
+                       switch_attempts=report.get("switch_attempts"))
             final_device.assert_foreground()
             actual={}
             counts={}
@@ -915,7 +937,7 @@ def cross_app_acceptance(args,sid):
                        success=ok and outcome and report.get("model_calls")==report.get("vision_calls")==0
                            and report.get("capture")=="video"
                            and report.get("switches")==report.get("switch_attempts")==case["switches"])
-        except (RuntimeError,ValueError,OSError,KeyError,IndexError,subprocess.SubprocessError) as error:
+        except (RuntimeError,ValueError,OSError,KeyError,IndexError,ET.ParseError,subprocess.SubprocessError) as error:
             row["error"]=str(error)[:240]
         row["seconds"]=round(time.monotonic()-start,2)
         print(json.dumps({"cross_app_result":row}),flush=True)
@@ -1005,6 +1027,7 @@ def foreground_recovery_acceptance(args,sid):
                        settle_mismatches=report.get("settle_mismatches"),last_pixel_change=report.get("last_pixel_change"),
                        verified_steps=report.get("verified_steps"),recovery_evidence=report.get("recovery_evidence"),
                        failure_phase=report.get("failure_phase"),read_failures=report.get("read_failures"),
+                       status_bar_rechecks=report.get("status_bar_rechecks"),
                        reopened=values,native_counts=actual,
                        other_reopened=retained,other_counts=other_count,agent_seconds=report.get("seconds"),
                        success=outcome and injections==case["interrupt_after"]
@@ -1045,7 +1068,7 @@ def main():
     group.add_argument("--shard",type=int,choices=range(3))
     group.add_argument("--case-index",type=int,choices=range(6))
     p.add_argument("--contracts-dir",type=Path)
-    p.add_argument("--suite",choices=["v1","v2"],default="v1")
+    p.add_argument("--suite",choices=["v1","v2","stability"],default="v1")
     p.add_argument("--provider",choices=["local","deepseek"],default="local")
     p.add_argument("--model-actions-only",action="store_true",
                    help="only run local v2 shard 0 model-driven write and rejected-write checks")
@@ -1053,6 +1076,9 @@ def main():
     local_v2_first=not args.contracts_dir and args.provider=="local" and args.suite=="v2" and args.shard==0
     if args.model_actions_only and not local_v2_first:
         p.error("--model-actions-only requires --provider local --suite v2 --shard 0 without --contracts-dir")
+    stability=args.suite=="stability"
+    if stability and (args.shard!=0 or args.provider!="local" or args.contracts_dir):
+        p.error("stability requires local shard 0 without precompiled contracts")
     if args.simulator and not args.fixture:
         p.error("--simulator requires --fixture")
     args.key=os.environ.pop("POCKETDIVE_DEEPSEEK_KEY","")
@@ -1060,7 +1086,7 @@ def main():
         p.error("contract verification is offline")
     if args.provider=="deepseek" and not args.key:
         p.error("missing DeepSeek credential")
-    cases=[] if args.model_actions_only else frozen_cases(args)
+    cases=[] if stability or args.model_actions_only else frozen_cases(args)
     nonces=[uuid.uuid4().hex for _ in cases]
     sid=None
     wda_dir=None
@@ -1076,6 +1102,12 @@ def main():
             prebuild_wda(args.simulator,wda_project(home),Path(wda_dir.name))
             sid=connect_ios_wda(args.simulator,Path(wda_dir.name),args.wda_launch)
             configure_ios_wda(sid)
+        if stability:
+            runner=cross_app_acceptance if args.serial else text_agent_acceptance
+            passed=runner(args,sid,stability=True)
+            print(json.dumps({"stability_passed":passed,"platform":"android" if args.serial else "ios",
+                              "rounds":STABILITY_ROUNDS}),flush=True)
+            return int(not passed)
         if args.model_actions_only:
             return int(not model_actions_acceptance(args,sid))
         for i,case in enumerate(cases):

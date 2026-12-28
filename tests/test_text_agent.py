@@ -176,15 +176,19 @@ class TextAgentTest(unittest.TestCase):
         blink=Frame(w,h,bytes(rgb))
         device=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
         rect={"x":0,"y":0,"width":200,"height":400}
-        device.request=Mock(side_effect=[rect,rect,None])
+        elements=[{"element-6066-11e4-a52e-4f735466cecf":"field-id"}]
+        device.request=Mock(side_effect=[elements,"true",rect,elements,"true",rect,None])
         device.screenshot=Mock(side_effect=[blink,before])
         io=TextIO(device,None,"eng",time.monotonic()+20)
         with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(blink,blink)), \
              patch("text_agent.labels",side_effect=AssertionError("full OCR unnecessary")):
             io.click(form,before,"category")
-        self.assertEqual(sum(c.args[0]=="/actions" for c in device.request.call_args_list),1)
+        routes=[c.args[0] for c in device.request.call_args_list]
+        self.assertNotIn("/actions",routes)
+        self.assertEqual(routes.count("/element/field-id/click"),1)
         self.assertEqual(device.screenshot.call_count,2)
-        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1,"caret-alternate-exact-match":1})
+        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"caret-only-rebase":1,"caret-alternate-exact-match":1,
+                                         "ios-focus-dispatch":1})
 
     def test_android_alternating_caret_phase_saves_once_with_real_adapter(self):
         from pocket_dive import Frame,Android
@@ -298,15 +302,18 @@ class TextAgentTest(unittest.TestCase):
         rgb=bytearray(before.rgb);rgb[0]=255
         changed=Frame(w,h,bytes(rgb))
         form=replace(FakeIO({"first":"Typed","second":""}).form,focus="first")
-        device=SimpleNamespace(act=Mock(side_effect=[InputFrameChanged("not dispatched"),None]))
+        device=SimpleNamespace(guard_input=Mock(side_effect=[InputFrameChanged("not dispatched"),(w,h,None)]),
+                               request=Mock())
         io=TextIO(device,None,"eng",time.monotonic()+20);io.ios=True
         label=[("second",*form.fields["second"].label.center())]
-        with patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(changed,changed)), \
+        with patch.object(io,"_ios_focus_target",return_value="/element/field-id"), \
+             patch.object(io,"native",return_value=form),patch.object(io,"pair",return_value=(changed,changed)), \
              patch("text_agent.labels",return_value=label) as recognize:
             io.click(form,before,"second")
         self.assertEqual(recognize.call_count,2)
-        self.assertNotIn("alternate_frame",device.act.call_args.kwargs)
-        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"full-ocr-reacquired":1})
+        self.assertNotIn("alternate_frame",device.guard_input.call_args.kwargs)
+        device.request.assert_called_once_with("/element/field-id/click",{},timeout=30)
+        self.assertEqual(io.diagnostics,{"pre-click-pixels-changed":1,"full-ocr-reacquired":1,"ios-focus-dispatch":1})
 
     def test_exact_alternate_guard_dispatches_only_observed_phase(self):
         from pocket_dive import Frame,IOSTestDevice,InputFrameChanged,GestureDeliveryUnknown
@@ -371,3 +378,323 @@ class TextAgentTest(unittest.TestCase):
             source.error=TimeoutError("again");source._wait.side_effect=SafeStop("no fresh MJPEG frame")
             with self.assertRaises(SafeStop): source.next(8,8)
             self.assertEqual(source.restarts,1)
+
+
+class IOSFocusTest(unittest.TestCase):
+    def setUp(self):
+        from pocket_dive import IOSTestDevice,Frame
+        from unittest.mock import Mock
+        import time
+        self.off=FakeIO({"title":"","note":""}).form
+        self.on=replace(self.off,focus="note")
+        self.frame=Frame(200,400,bytes(200*400*3))
+        self.device=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+        self.device.screenshot=Mock(return_value=self.frame)
+        self.device.assert_foreground=Mock()
+        self.io=TextIO(self.device,None,"eng",time.monotonic()+45)
+        self.io.native=Mock(return_value=self.off)
+        self.sleeper=patch("text_agent.time.sleep")
+        self.sleeper.start()
+        self.addCleanup(self.sleeper.stop)
+        self.element={"element-6066-11e4-a52e-4f735466cecf":"bound-id"}
+        self.rect={"x":0,"y":0,"width":200,"height":400}
+        self.device.request=Mock()
+
+    def test_waits_for_hittability_and_delayed_focus_once(self):
+        replies=[self.element]
+        self.device.request.side_effect=[replies,False,replies,"false",replies,"true",self.rect,None]
+        self.io.click(self.off,self.frame,"note")
+        self.io.native.side_effect=[self.off,self.off,self.on]
+        self.io.wait_for_focus(self.off,"note")
+        routes=[call.args[0] for call in self.device.request.call_args_list]
+        self.assertEqual(routes.count("/execute/sync"),1)
+        self.assertNotIn("/element/bound-id/click",routes)
+        self.assertEqual(self.device.request.call_args.args,("/execute/sync",{
+            "script":"mobile: touchAndHold","args":[{"elementId":"bound-id","duration":.14}]}))
+        self.assertNotIn("/actions",routes)
+        self.assertEqual(self.io.diagnostics,{"ios-not-hittable":2,"ios-focus-dispatch":1,
+                                              "ios-initial-press":1,"ios-focus-wait":2})
+        for call in self.device.request.call_args_list:
+            if call.args[0]=="/elements":
+                self.assertEqual(call.args[1],{"using":"accessibility id","value":"note"})
+
+    def test_wrong_focus_loss_or_new_form_cannot_authorize_typing(self):
+        prior=replace(self.off,focus="title")
+        for invalid in (prior,replace(self.on,nonce="b"*32),replace(self.on,writes=1),
+                        replace(self.on,fields=dict(self.on.fields,note=replace(self.on.fields["note"],id="different"))),
+                        replace(self.on,fields=dict(self.on.fields,title=replace(self.on.fields["title"],value="modified")))):
+            self.io.native.side_effect=[invalid,self.on]
+            with self.assertRaises(TextStop):
+                self.io.wait_for_focus(self.off,"note")
+        self.io.native.side_effect=[prior,self.off,self.on]
+        self.io.wait_for_focus(prior,"note")
+        self.io.native.side_effect=[prior,self.off,prior,self.on]
+        with self.assertRaisesRegex(TextStop,"unexpected-focus"): self.io.wait_for_focus(prior,"note")
+        self.device.request.assert_not_called()
+
+    def test_initial_and_followup_focus_use_distinct_element_gestures(self):
+        from pocket_dive import IOSTestDevice
+        from unittest.mock import Mock
+        device=IOSTestDevice("http://127.0.0.1:4723","test","com.example.pocketdive.iosfixture")
+        device.screenshot=Mock(return_value=self.frame)
+        device._request=Mock(side_effect=[[self.element],"true",self.rect,None,
+            [{"element-6066-11e4-a52e-4f735466cecf":"title-id"}],"true",self.rect,None])
+        self.io.device=device
+        self.io.click(self.off,self.frame,"note")
+        self.io.native.return_value=self.on
+        self.io.click(self.on,self.frame,"title")
+        urls=[c.args[0] for c in device._request.call_args_list]
+        self.assertEqual([urls[3],urls[-1]],["/execute/sync","/element/title-id/click"])
+        self.assertEqual(device._request.call_args_list[3].args[1],{
+            "script":"mobile: touchAndHold","args":[{"elementId":"bound-id","duration":.14}]})
+        self.assertEqual(device.timing_report()["tap_rpc"]["count"],2)
+        self.assertNotIn("foreground_rpc",device.timing_report())
+        self.assertEqual(device.screenshot.call_count,2)
+        self.assertEqual(self.io.diagnostics,{"ios-focus-dispatch":2,"ios-initial-press":1})
+
+    def test_invisible_invalid_and_ambiguous_elements_fail_before_tap(self):
+        for responses in (([[self.element],False]*5),[[self.element],None],[[self.element,self.element]],
+                          [[{"element-6066-11e4-a52e-4f735466cecf":"unsafe/id"}]]):
+            self.device.request.side_effect=responses
+            with self.assertRaises(TextStop): self.io.click(self.off,self.frame,"note")
+        self.io.native.return_value=replace(self.off,writes=1)
+        with self.assertRaisesRegex(TextStop,"native-form-changed-before-click"):
+            self.io.click(self.off,self.frame,"note")
+        self.device.screenshot.assert_not_called()
+        self.assertNotIn("ios-focus-dispatch",self.io.diagnostics)
+
+    def test_uncertain_click_or_missing_focus_never_replays_or_types(self):
+        from unittest.mock import Mock
+        labels=[("title",*A.center()),("note",*C.center()),("save",*SAVE.center())]
+        self.io.observe=Mock(return_value=(self.off,self.frame,labels,labels))
+        self.io.type=Mock()
+        for outcome in (TimeoutError("literalSecret"),None):
+            self.device.request.reset_mock()
+            self.device.request.side_effect=[[self.element],True,self.rect,outcome]
+            r=execute_text('type "literalSecret" into Note; save',self.io,10,True)
+            self.assertFalse(r["completed"])
+            self.assertEqual(r["input_attempts"],0)
+            self.assertEqual(r["save_attempts"],0)
+            self.assertNotIn("literalSecret",json.dumps(r))
+            self.assertEqual(r["phase"],"focus" if outcome else "focus-confirm")
+            routes=[c.args[0] for c in self.device.request.call_args_list]
+            self.assertEqual(routes.count("/execute/sync"),1)
+            self.assertFalse(any(path.endswith("/click") or path=="/actions" for path in routes))
+        self.assertEqual(self.io.diagnostics["ios-focus-wait"],6)
+        self.io.type.assert_not_called()
+
+    def test_focus_must_survive_the_second_observation(self):
+        from unittest.mock import Mock
+        labels=[("title",*A.center()),("note",*C.center()),("save",*SAVE.center())]
+        self.io.observe=Mock(return_value=(self.off,self.frame,labels,labels))
+        self.io.type=Mock()
+        self.device.request.side_effect=[[self.element],True,self.rect,None]
+        self.io.native.side_effect=[self.off,self.on]
+        result=execute_text('type "Secret7" into Note; save',self.io,10,True)
+        self.assertEqual(result["reason"],"unstable-focus")
+        self.io.type.assert_not_called()
+        self.assertEqual(result["save_attempts"],0)
+        self.assertEqual(self.io.diagnostics,{"ios-focus-dispatch":1,"ios-initial-press":1})
+
+    def _blinking_note(self):
+        """The video/native pairs are independent of the last-moment guard."""
+        from unittest.mock import Mock
+        from pocket_dive import Frame
+        self.io.native.return_value=self.on
+        self.io.pair=Mock(return_value=(self.frame,self.frame))
+        self.clicks=[]
+        def request(path,body=None,**kwargs):
+            if path=="/window/rect": return self.rect
+            if path=="/elements":
+                self.assertEqual(body["value"],self.on.fields["title"].id)
+                return [self.element]
+            if path=="/element/bound-id/attribute/hittable": return True
+            self.assertEqual(path,"/element/bound-id/click")
+            self.clicks.append(path)
+        self.device.request.side_effect=request
+        a=self.frame
+        rgb=bytearray(a.rgb)
+        for y in range(116,128): rgb[(y*a.width+80)*3]=230
+        b=Frame(a.width,a.height,bytes(rgb))
+        self.device.screenshot.return_value=b
+        return a,b
+
+    def test_repeated_phase_then_new_pair_permits_one_exact_field_click(self):
+        a,b=self._blinking_note()
+        self.io.pair.side_effect=[(a,a),(a,a),(b,b)]
+        with patch("text_agent.labels",side_effect=AssertionError("caret stays inside Note")):
+            self.io.click(self.on,a,"title")
+        self.assertEqual(len(self.clicks),1)
+        self.assertEqual(self.io.diagnostics["ios-caret-resample"],2)
+        self.assertEqual(self.io.diagnostics["ios-caret-new-phase"],1)
+
+    def test_unseen_guard_phase_cannot_authorize_a_click(self):
+        a,_=self._blinking_note()
+        with self.assertRaisesRegex(TextStop,"pixel-freshness-exhausted"):
+            self.io.click(self.on,a,"title")
+        self.assertFalse(self.clicks)
+        self.assertGreater(self.io.diagnostics["ios-caret-resample"],0)
+        self.assertLessEqual(self.io.diagnostics["ios-caret-resample"],10)
+        self.assertEqual(self.io.diagnostics.get("ios-caret-new-phase",0),0)
+
+    def test_form_change_during_extra_caret_sample_stops_before_click(self):
+        a,b=self._blinking_note()
+        def pair():
+            if self.io.pair.call_count==1: return a,a
+            self.io.native.return_value=replace(self.on,nonce="b"*32)
+            return b,b
+        self.io.pair.side_effect=pair
+        with self.assertRaisesRegex(TextStop,"native-form-changed"):
+            self.io.click(self.on,a,"title")
+        self.assertFalse(self.clicks)
+
+    def test_resample_outside_caret_needs_both_ocr_anchors(self):
+        from pocket_dive import Frame
+        a,_=self._blinking_note()
+        changed=Frame(a.width,a.height,b"\xff"+a.rgb[1:])
+        self.device.screenshot.return_value=changed
+        self.io.pair.side_effect=[(a,a),(changed,changed)]
+        with patch("text_agent.labels",side_effect=[[("title",*A.center())],[]]) as recognize, \
+             self.assertRaisesRegex(TextStop,"visual-anchor-changed"):
+            self.io.click(self.on,a,"title")
+        self.assertEqual(recognize.call_count,2)
+        self.assertFalse(self.clicks)
+        self.assertEqual(self.io.diagnostics.get("ios-caret-new-phase",0),0)
+
+    def test_final_corroborated_group_has_one_more_exact_guard(self):
+        a,b=self._blinking_note()
+        def pair():
+            if self.device.screenshot.call_count<5: return a,a
+            return b,b
+        self.io.pair.side_effect=pair
+        self.io.click(self.on,a,"title")
+        self.assertEqual(self.device.screenshot.call_count,6)
+        self.assertEqual(len(self.clicks),1)
+
+    def _execute_ios_save(self,timeouts):
+        """Use the iOS dispatch path, losing only post-save video reads."""
+        from unittest.mock import Mock
+        form=self.off
+        evidence=[]
+        labels=[("title",*A.center()),("note",*C.center()),("save",*SAVE.center())]
+        def request(path,body=None,**kwargs):
+            nonlocal form
+            if path=="/window/rect": return self.rect
+            if path=="/elements": return [self.element]
+            if path=="/element/bound-id/attribute/hittable": return True
+            if path=="/execute/sync":
+                self.assertEqual(body["script"],"mobile: touchAndHold")
+                self.assertEqual(body["args"][0]["elementId"],"bound-id")
+                form=self.on
+            elif path=="/element/bound-id/value":
+                note=replace(form.fields["note"],value=body["text"])
+                form=replace(form,fields=dict(form.fields,note=note))
+            else:
+                self.assertEqual(path,"/actions")
+                form=replace(form,writes=form.writes+1)
+        def native():
+            if form.writes: evidence.append("native")
+            return form
+        def pair():
+            nonlocal timeouts
+            if form.writes:
+                if timeouts:
+                    timeouts-=1
+                    evidence.append("timeout")
+                    raise TimeoutError("secret transport details")
+                evidence.append("pair")
+            return self.frame,self.frame
+        self.device.request.side_effect=request
+        self.io.native.side_effect=native
+        self.io.pair=Mock(side_effect=pair)
+        with patch("text_agent.labels",return_value=labels):
+            result=execute_text('type "Literal7" into Note; save',self.io,10,True)
+        routes=[c.args[0] for c in self.device.request.call_args_list]
+        self.assertEqual(routes.count("/execute/sync"),1)
+        self.assertNotIn("/element/bound-id/click",routes)
+        self.assertEqual(routes.count("/element/bound-id/value"),1)
+        self.assertEqual(routes.count("/actions"),1)
+        self.assertEqual(result["save_attempts"],1)
+        self.assertEqual(result["save_dispatches"],1)
+        self.assertNotIn("Literal7",json.dumps(result))
+        self.assertNotIn("secret transport details",json.dumps(result))
+        return result,evidence
+
+    def test_ios_save_three_timeouts_require_new_receipt_and_fresh_pair(self):
+        result,evidence=self._execute_ios_save(3)
+        self.assertTrue(result["completed"],result)
+        self.assertEqual(evidence,["native"]+["timeout"]*3+["native","pair","native"])
+        diagnostics=result["read_diagnostics"]
+        self.assertEqual(diagnostics["read-timeout"],3)
+        self.assertEqual(diagnostics["ios-save-recheck"],1)
+        self.assertEqual(diagnostics["ios-save-confirmed"],1)
+
+    def test_ios_save_two_exhausted_rounds_never_replay_or_pass(self):
+        result,evidence=self._execute_ios_save(6)
+        self.assertFalse(result["completed"])
+        self.assertEqual(result["phase"],"save-confirm")
+        self.assertEqual(result["reason"],"read-observation-exhausted")
+        self.assertEqual(evidence,(["native"]+["timeout"]*3)*2)
+        self.assertEqual(result["read_diagnostics"]["ios-save-recheck"],1)
+        self.assertNotIn("ios-save-confirmed",result["read_diagnostics"])
+
+    def test_ios_save_invalid_receipt_or_changed_readback_is_final(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        changed=replace(saved.fields["title"],value="unexpected")
+        for invalid in (replace(saved,nonce="b"*32),replace(saved,writes=0),replace(saved,writes=2),
+                        replace(saved,fields=dict(saved.fields,title=changed)),replace(saved,focus="none")):
+            for before_pair in (False,True):
+                if before_pair and invalid.focus!=saved.focus: continue
+                with self.subTest(invalid=invalid,before_pair=before_pair):
+                    self.io.native.side_effect=[invalid] if before_pair else [saved,invalid]
+                    self.io.pair=Mock(return_value=(self.frame,self.frame))
+                    with self.assertRaisesRegex(TextStop,"save-not-confirmed"):
+                        self.io.confirm_ios_save(NONCE,saved.values())
+                    self.assertEqual(self.io.pair.call_count,0 if before_pair else 1)
+                    self.assertNotIn("ios-save-recheck",self.io.diagnostics)
+                    self.assertNotIn("ios-save-confirmed",self.io.diagnostics)
+
+    def test_ios_save_requires_corroboration_and_respects_original_deadline(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        self.io.native.return_value=saved
+        self.io.pair=Mock(side_effect=TextStop("fresh-form-not-corroborated"))
+        with self.assertRaisesRegex(TextStop,"fresh-form-not-corroborated"):
+            self.io.confirm_ios_save(NONCE,saved.values())
+        self.io.pair.assert_called_once_with()
+        def late_readback():
+            self.io.end=0
+            return saved
+        self.io.pair=Mock(return_value=(self.frame,self.frame))
+        self.io.native.side_effect=lambda: late_readback() if self.io.pair.called else saved
+        with self.assertRaisesRegex(TextStop,"text-deadline"):
+            self.io.confirm_ios_save(NONCE,saved.values())
+        self.assertNotIn("ios-save-recheck",self.io.diagnostics)
+        self.assertNotIn("ios-save-confirmed",self.io.diagnostics)
+
+    def test_ios_save_exhausted_second_native_read_discards_first_pair(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        self.io.native.side_effect=[saved,TextStop("read-observation-exhausted"),saved,saved]
+        self.io.pair=Mock(return_value=(self.frame,self.frame))
+        self.assertEqual(self.io.confirm_ios_save(NONCE,saved.values()),saved)
+        self.assertEqual(self.io.native.call_count,4)
+        self.assertEqual(self.io.pair.call_count,2)
+        self.assertEqual(self.io.diagnostics["ios-save-recheck"],1)
+        self.assertEqual(self.io.diagnostics["ios-save-confirmed"],1)
+
+    def test_ios_save_timeout_at_deadline_cannot_start_another_round(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        self.io.native.return_value=saved
+        def timeout():
+            if self.io.pair.call_count==3: self.io.end=0
+            raise TimeoutError()
+        self.io.pair=Mock(side_effect=timeout)
+        with self.assertRaisesRegex(TextStop,"text-deadline"):
+            self.io.confirm_ios_save(NONCE,saved.values())
+        self.assertEqual(self.io.pair.call_count,3)
+        self.io.native.assert_called_once_with()
+        self.assertNotIn("ios-save-recheck",self.io.diagnostics)
+        self.assertNotIn("ios-save-confirmed",self.io.diagnostics)

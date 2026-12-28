@@ -332,6 +332,9 @@ class IOSTestDevice:
     def request(self, route, body=None, *, timeout=8, cap=1_000_000):
         phase={"/execute/sync":"foreground_rpc","/screenshot":"screenshot_rpc",
                "/window/rect":"geometry_rpc","/actions":"tap_rpc"}.get(route,"other_rpc")
+        if ((route=="/execute/sync" and isinstance(body,dict) and body.get("script")=="mobile: touchAndHold")
+                or (route.startswith("/element/") and route.endswith("/click"))):
+            phase="tap_rpc"
         return self.timed(phase,self._request,route,body,timeout=timeout,cap=cap)
 
     def _request(self, route, body=None, *, timeout=8, cap=1_000_000):
@@ -363,7 +366,8 @@ class IOSTestDevice:
         self.assert_foreground()
         return frame
 
-    def act(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None, alternate_frames=()):
+    def guard_input(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None, alternate_frames=()):
+        """Apply the same final full-frame check to pointer and element taps."""
         validate_action(action)
         if action["action"] != "tap" and not (allow_swipe and action["action"]=="swipe"):
             raise ValueError("iOS prototype accepts only a reviewed single tap")
@@ -385,6 +389,11 @@ class IOSTestDevice:
             raise InputFrameChanged("iOS screen changed immediately before input; nothing applied")
         if deadline is not None and time.monotonic()>=deadline:
             raise RuntimeError("task deadline reached before input")
+        return w,h,(fresh_frame!=frame if alternatives else None)
+
+    def act(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None, alternate_frames=()):
+        w,h,matched_alternate=self.guard_input(frame,action,deadline=deadline,allow_swipe=allow_swipe,
+                                               alternate_frame=alternate_frame,alternate_frames=alternate_frames)
         units=lambda k,n: round(action[k]*(n-1)/999)
         moves=[{"type":"pointerMove","duration":0,"origin":"viewport","x":units("x",w),"y":units("y",h)},
                {"type":"pointerDown","button":0}]
@@ -402,8 +411,7 @@ class IOSTestDevice:
                 "parameters":{"pointerType":"touch"},"actions":moves}]},timeout=self.input_timeout)
         except (TimeoutError,OSError) as error:
             raise GestureDeliveryUnknown("iOS input did not return reliably; it will not be resent") from error
-        if alternatives:
-            return fresh_frame in alternatives and fresh_frame!=frame
+        return matched_alternate
 
 
 class Android:

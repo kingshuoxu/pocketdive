@@ -70,6 +70,18 @@ def pixel_change_summary(before,after):
             "first_row":changed[0] if changed else None,"last_row":changed[-1] if changed else None}
 
 
+def _only_status_bar_changed(before,after,geometry):
+    """Allow another observation only inside a previously proven framework inset."""
+    if not isinstance(after,Frame) or (before.width,before.height)!=(after.width,after.height):
+        return False
+    bar=((geometry or {}).get("layout_proof") or {}).get("bar")
+    if (not isinstance(bar,list) or len(bar)!=4 or bar[:3]!=[0,0,before.width]
+            or type(bar[3]) is not int or not 0<bar[3]<before.height):
+        return False
+    offset=bar[3]*before.width*3
+    return before!=after and before.rgb[offset:]==after.rgb[offset:]
+
+
 class ForegroundRecovery:
     def __init__(self,device,other,lang,nonce,emit):
         self.device,self.other,self.lang,self.nonce,self.emit=device,other,lang,nonce,emit
@@ -84,6 +96,7 @@ class ForegroundRecovery:
         self.recovery_evidence=None
         self.phase="initial"
         self.read_failures=0
+        self.status_bar_rechecks=0
 
     def observe_receipt(self,deadline):
         # Only read-only receipt collection is retried, and only for a known
@@ -187,13 +200,32 @@ class ForegroundRecovery:
         # New independent recognitions, not prior pixel/label cache or a
         # tolerance for changed text. Recheck receipt after the observations.
         self.phase="fresh-evidence"
-        if (signature(candidates(video,self.lang))!=cp.video_labels
-                or signature(candidates(native,self.lang))!=cp.native_labels):
-            raise SafeStop("recovery fresh OCR evidence changed; no new gesture")
-        receipt,confirmed_geometry=self.observe_receipt(deadline)
-        if (receipt!=cp.receipt or (reflow and confirmed_geometry!=geometry)
-                or self.device.screenshot()!=native or time.monotonic()>=deadline):
-            raise SafeStop("recovery fresh evidence changed; no new gesture")
+        for check in range(2):
+            if (signature(candidates(video,self.lang))!=cp.video_labels
+                    or signature(candidates(native,self.lang))!=cp.native_labels):
+                raise SafeStop("recovery fresh OCR evidence changed; no new gesture")
+            receipt,confirmed_geometry=self.observe_receipt(deadline)
+            if receipt!=cp.receipt:
+                raise SafeStop("recovery final receipt changed; no new gesture")
+            if reflow and confirmed_geometry!=geometry:
+                raise SafeStop("recovery final layout changed; no new gesture")
+            confirmed=self.device.screenshot()
+            if time.monotonic()>=deadline:
+                raise SafeStop("recovery confirmation deadline; no new gesture")
+            if confirmed==native:
+                break
+            self.last_pixel_change=pixel_change_summary(native,confirmed)
+            if check or not reflow or not _only_status_bar_changed(native,confirmed,geometry):
+                raise SafeStop("recovery final pixels changed; no new gesture")
+            # The clock can tick during OCR. Discard this pair and require
+            # a new video and an exact, stable full frame, including the bar.
+            # No activation or input is repeated. Any second change is final.
+            self.status_bar_rechecks+=1
+            self.device.assert_foreground()
+            _,video=fresh(source)
+            native=self.device.screenshot()
+            if native!=confirmed or not codec_agrees(video,native) or time.monotonic()>=deadline:
+                raise SafeStop("recovery status bar did not settle; no new gesture")
         self.recovery_evidence="framework-status-inset" if reflow else "exact-full-frame"
         self.recoveries+=1
         self.phase="recovered"
@@ -244,6 +276,7 @@ def execute_recovery(args,emit=print):
             "return_geometry":controller.return_geometry if controller else None,
             "recovery_evidence":controller.recovery_evidence if controller else None,
             "read_failures":controller.read_failures if controller else 0,
+            "status_bar_rechecks":controller.status_bar_rechecks if controller else 0,
             "failure_phase":controller.phase if controller and reason else None,
             "model_calls":0,"vision_calls":0,"capture":"video",
             "seconds":round(time.monotonic()-started,2)}

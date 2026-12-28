@@ -259,30 +259,129 @@ class TextIO:
         v,n=self.read(lambda:(labels(frame,self.lang),labels(still,self.lang)))
         return form,still,v,n
 
+    def confirm_ios_save(self,nonce,expected):
+        """Confirm the one completed save. Never re-enter the dispatch path."""
+        for attempt in range(2):
+            stage="receipt"
+            try:
+                self.deadline()
+                form=self.native()
+                if form.nonce!=nonce or form.writes!=1 or form.values()!=expected:
+                    raise TextStop("save-not-confirmed")
+                # No next target needs OCR. Require the same full native
+                # form on both sides of a fresh video/screenshot pair.
+                stage="pair"
+                self.read(self.pair)
+                stage="readback"
+                if self.native()!=form:
+                    raise TextStop("save-not-confirmed")
+                self.deadline()
+                self.note("ios-save-confirmed")
+                return form
+            except TextStop as error:
+                if str(error)!="read-observation-exhausted":
+                    raise
+                self.note("ios-save-read-exhausted-"+stage)
+                if attempt:
+                    raise
+                self.deadline()
+                self.note("ios-save-recheck")
+                time.sleep(.4)
+
+    def _ios_field(self,field):
+        self.deadline()
+        values=self.device.request("/elements",{"using":"accessibility id","value":field.id},timeout=30)
+        if not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict):
+            raise TextStop("ambiguous-native-control")
+        eid=values[0].get("element-6066-11e4-a52e-4f735466cecf")
+        if not isinstance(eid,str) or not re.fullmatch(r"[A-Za-z0-9-]+",eid):
+            raise TextStop("ambiguous-native-control")
+        return "/element/"+eid
+
+    def _ios_focus_target(self,form,key):
+        """Bind the corroborated field to a unique, hittable native element."""
+        if self.device.bundle!="com.example.pocketdive.iosfixture":
+            raise TextStop("unexpected-text-app")
+        for attempt in range(5):
+            if attempt: time.sleep(.15)
+            if self.native()!=form:
+                raise TextStop("native-form-changed-before-click")
+            element=self.read(lambda:self._ios_field(form.fields[key]))
+            hit=self.read(lambda:self.device.request(element+"/attribute/hittable"))
+            if hit is True or hit in ("true","1"): return element
+            if hit is not False and hit not in ("false","0"):
+                raise TextStop("invalid-hittable-response")
+            self.note("ios-not-hittable")
+        raise TextStop("field-not-hittable")
+
+    def wait_for_focus(self,before,key):
+        """Only poll the existing tap. Never re-focus or type on ambiguous delivery."""
+        previous=before.focus
+        for attempt in range(6):
+            if attempt: time.sleep(.15)
+            now=self.native()
+            if now.nonce!=before.nonce or now.fields!=before.fields or now.save!=before.save or now.writes!=before.writes:
+                raise TextStop("form-changed-during-focus")
+            if now.focus==key: return now
+            # A transition can show the old responder until editingDidEnd,
+            # then no responder until editingDidBegin. Never accept reversal.
+            if now.focus not in ("none",previous):
+                raise TextStop("unexpected-focus")
+            previous=now.focus
+            self.note("ios-focus-wait")
+        raise TextStop("focus-not-confirmed")
+
     def click(self,form,still,key):
         initial=form
         reference=still
         observed=[reference]
-        for _ in range(5):
+        # Each re-observation needs a subsequent lossless guard. An iOS
+        # guard failure precedes dispatch, including on the final pass.
+        guard_limit=6 if self.ios else 5
+        for attempt in range(guard_limit):
             self.deadline()
             box=form.save if key=="save" else form.fields[key].control
             x,y=box.center()
             action={"action":"tap","x":x,"y":y}
             # Both adapters check a fresh exact FULL screenshot after
             # geometry lookup. Do not duplicate that capture here.
+            element=None
             try:
                 kwargs={"deadline":self.end}
                 if not self.ios: kwargs["require_exact"]=True
                 alternates=tuple(item for item in observed if item!=still)
                 if len(alternates)==1: kwargs["alternate_frame"]=alternates[0]
                 elif alternates: kwargs["alternate_frames"]=alternates
-                matched=self.device.act(still,action,**kwargs)
-                if matched is True: self.note("caret-alternate-exact-match")
-                return
+                if self.ios and key!="save":
+                    # A WDA element click targets the checked field even while
+                    # the keyboard is present. It has the same exact frame guard
+                    # as a viewport tap and no retry on a failed transport.
+                    element=self._ios_focus_target(form,key)
+                    _,_,matched=self.device.guard_input(still,action,**kwargs)
+                else:
+                    matched=self.device.act(still,action,**kwargs)
             except InputFrameChanged:
                 # This exception is explicitly pre-dispatch, never uncertain delivery.
                 pass
+            else:
+                if element is not None:
+                    self.note("ios-focus-dispatch")
+                    if form.focus=="none":
+                        # Opening the keyboard is different from moving an
+                        # existing responder. Use one short native press on
+                        # the verified element, never a fallback tap.
+                        self.note("ios-initial-press")
+                        self.device.request("/execute/sync",{
+                            "script":"mobile: touchAndHold",
+                            "args":[{"elementId":element.rsplit("/",1)[-1],"duration":.14}]
+                        },timeout=30)
+                    else:
+                        self.device.request(element+"/click",{},timeout=30)
+                if matched is True: self.note("caret-alternate-exact-match")
+                return
             self.note("pre-click-pixels-changed")
+            if attempt+1==guard_limit:
+                break
             form=self.native()
             if form!=initial: raise TextStop("native-form-changed-before-click")
             frame,now=self.read(self.pair)
@@ -290,6 +389,24 @@ class TextIO:
             label=form.save if key=="save" else form.fields[key].label
             protected=Box(min(box.x1,label.x1),min(box.y1,label.y1),
                           max(box.x2,label.x2),max(box.y2,label.y2))
+            resampled=False
+            if self.ios and focused is not None:
+                # WDA's guard and the slower paired capture can repeatedly
+                # land on opposite halves of the blink. A duplicate is not
+                # a new phase. Stagger at most two independent observations,
+                # never storing or accepting the frame rejected by the guard.
+                for delay in (.11,.27):
+                    if now not in observed:
+                        break
+                    if self.native()!=initial:
+                        raise TextStop("native-form-changed-before-click")
+                    self.deadline()
+                    time.sleep(delay)
+                    self.note("ios-caret-resample")
+                    resampled=True
+                    frame,now=self.read(self.pair)
+                if resampled and self.native()!=initial:
+                    raise TextStop("native-form-changed-before-click")
             if caret_only_change(reference,now,focused,protected):
                 # Carets may have several rendered phases. Retain only
                 # actual, independently corroborated full native frames whose
@@ -297,9 +414,11 @@ class TextIO:
                 # never a chain of tolerances. All observations are for this
                 # one unchanged form and click. The hardware compares exact
                 # RGB to one frame, including every pixel outside the caret.
-                if self.native()!=initial:
+                if not resampled and self.native()!=initial:
                     raise TextStop("native-form-changed-before-click")
                 if now not in observed:
+                    if resampled:
+                        self.note("ios-caret-new-phase")
                     if len(observed)==4:
                         # Keep the original anchor and most recent phases.
                         observed.pop(1)
@@ -323,13 +442,10 @@ class TextIO:
             raise TextStop("form-changed-before-type")
         self.device.assert_foreground()
         if self.ios:
-            values=self.device.request("/elements",{"using":"accessibility id","value":form.fields[key].id},timeout=30)
-            if not isinstance(values,list) or len(values)!=1: raise TextStop("ambiguous-native-control")
-            eid=values[0].get("element-6066-11e4-a52e-4f735466cecf","")
-            if not re.fullmatch(r"[A-Za-z0-9-]+",eid): raise TextStop("ambiguous-native-control")
+            element=self._ios_field(form.fields[key])
             self.deadline()
             self.device.assert_foreground()
-            self.device.request("/element/"+eid+"/value",{"text":literal},timeout=45)
+            self.device.request(element+"/value",{"text":literal},timeout=45)
         else:
             self.deadline()
             self.device.shell("input","text",literal.replace(" ","%s"),timeout=15)
@@ -365,10 +481,14 @@ def execute_text(goal,io,budget,authorized):
             actions+=1
             io.click(form,still,key)
             phase="focus-confirm"
+            focused=io.wait_for_focus(form,key) if getattr(io,"ios",False) else None
             form,still,v,n=io.observe()
+            if focused is not None and form!=focused:
+                raise TextStop("unstable-focus")
             if form.nonce!=nonce or form.focus!=key or form.values()!=expected or form.writes!=0:
                 raise TextStop("focus-not-confirmed")
             if not visible_label(key,form.fields[key].label,v,n): raise TextStop("ambiguous-visual-field")
+            if focused is not None: io.note("ios-focus-confirmed")
             phase="type"
             input_attempts+=1; actions+=1
             io.type(form,key,literal)
@@ -384,7 +504,10 @@ def execute_text(goal,io,budget,authorized):
         io.click(form,still,"save")
         saved+=1
         phase="save-confirm"
-        form,_,_,_=io.observe()
+        if getattr(io,"ios",False):
+            form=io.confirm_ios_save(nonce,expected)
+        else:
+            form,_,_,_=io.observe()
         if form.nonce!=nonce or form.writes!=1 or form.values()!=expected:
             raise TextStop("save-not-confirmed")
         return {"completed":True,"steps":actions,"input_dispatches":typed,"save_dispatches":saved,
