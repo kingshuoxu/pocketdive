@@ -30,6 +30,13 @@ caret and must not overlap the next target. Other changes require fresh OCR
 from both sources. The rejected screenshot is never added as an alternate.
 All five re-observation rounds get a subsequent exact full-screen check.
 
+After one iOS save, no new target must be recognized. Confirm the same
+form identity, exact values, and one native write before and after a fresh
+video and screenshot pair. If a read-only operation exhausts its transport
+retries, restart this proof once within the original deadline. A changed
+form, value, write count or foreground fails immediately. No confirmation
+path dispatches a second save. Reopening the fixture remains independent.
+
 Only read-only checks can be retried after a transient observation failure.
 An uncertain input or app switch is never replayed. Per-case diagnostics
 report the failed stage, error class or bounded observation counts without

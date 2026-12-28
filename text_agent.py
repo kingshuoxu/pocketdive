@@ -259,6 +259,35 @@ class TextIO:
         v,n=self.read(lambda:(labels(frame,self.lang),labels(still,self.lang)))
         return form,still,v,n
 
+    def confirm_ios_save(self,nonce,expected):
+        """Confirm the one completed save. Never re-enter the dispatch path."""
+        for attempt in range(2):
+            stage="receipt"
+            try:
+                self.deadline()
+                form=self.native()
+                if form.nonce!=nonce or form.writes!=1 or form.values()!=expected:
+                    raise TextStop("save-not-confirmed")
+                # No next target needs OCR. Require the same full native
+                # form on both sides of a fresh video/screenshot pair.
+                stage="pair"
+                self.read(self.pair)
+                stage="readback"
+                if self.native()!=form:
+                    raise TextStop("save-not-confirmed")
+                self.deadline()
+                self.note("ios-save-confirmed")
+                return form
+            except TextStop as error:
+                if str(error)!="read-observation-exhausted":
+                    raise
+                self.note("ios-save-read-exhausted-"+stage)
+                if attempt:
+                    raise
+                self.deadline()
+                self.note("ios-save-recheck")
+                time.sleep(.4)
+
     def _ios_field(self,field):
         self.deadline()
         values=self.device.request("/elements",{"using":"accessibility id","value":field.id},timeout=30)
@@ -465,7 +494,10 @@ def execute_text(goal,io,budget,authorized):
         io.click(form,still,"save")
         saved+=1
         phase="save-confirm"
-        form,_,_,_=io.observe()
+        if getattr(io,"ios",False):
+            form=io.confirm_ios_save(nonce,expected)
+        else:
+            form,_,_,_=io.observe()
         if form.nonce!=nonce or form.writes!=1 or form.values()!=expected:
             raise TextStop("save-not-confirmed")
         return {"completed":True,"steps":actions,"input_dispatches":typed,"save_dispatches":saved,
