@@ -1,0 +1,796 @@
+[
+  {
+    "id": "task-1",
+    "steps": 10,
+    "goal": "Set Preview to Small, Filter to Recent, Chart to Lines, Font to Serif, Spacing to Tight, Scale to Wide, Density to Spacious, Panel to List, Language to English, Theme to Lunar, then finish on SUMMARY.",
+    "pages": [
+      {
+        "title": "Panel",
+        "options": [
+          "List",
+          "Grid"
+        ],
+        "correct": "List"
+      },
+      {
+        "title": "Filter",
+        "options": [
+          "Recent",
+          "All"
+        ],
+        "correct": "Recent"
+      },
+      {
+        "title": "Font",
+        "options": [
+          "Sans",
+          "Serif"
+        ],
+        "correct": "Serif"
+      },
+      {
+        "title": "Scale",
+        "options": [
+          "Normal",
+          "Wide"
+        ],
+        "correct": "Wide"
+      },
+      {
+        "title": "Preview",
+        "options": [
+          "Small",
+          "Large"
+        ],
+        "correct": "Small"
+      },
+      {
+        "title": "Density",
+        "options": [
+          "Spacious",
+          "Compact"
+        ],
+        "correct": "Spacious"
+      },
+      {
+        "title": "Chart",
+        "options": [
+          "Lines",
+          "Bars"
+        ],
+        "correct": "Lines"
+      },
+      {
+        "title": "Spacing",
+        "options": [
+          "Tight",
+          "Loose"
+        ],
+        "correct": "Tight"
+      },
+      {
+        "title": "Language",
+        "options": [
+          "French",
+          "English"
+        ],
+        "correct": "English"
+      },
+      {
+        "title": "Theme",
+        "options": [
+          "Lunar",
+          "Solar"
+        ],
+        "correct": "Lunar"
+      }
+    ]
+  },
+  {
+    "id": "task-2",
+    "steps": 10,
+    "goal": "Configure this workspace. Use Analog for Clock; Metric for Units; Dim for Display; Wide for Scale; Purple for Accent; All for Filter; Brief for Labels; English for Language; Visible for Counter; Forest for Palette. Finish at SUMMARY.",
+    "pages": [
+      {
+        "title": "Display",
+        "options": [
+          "Bright",
+          "Dim"
+        ],
+        "correct": "Dim"
+      },
+      {
+        "title": "Palette",
+        "options": [
+          "Forest",
+          "Ocean"
+        ],
+        "correct": "Forest"
+      },
+      {
+        "title": "Accent",
+        "options": [
+          "Orange",
+          "Purple"
+        ],
+        "correct": "Purple"
+      },
+      {
+        "title": "Filter",
+        "options": [
+          "All",
+          "Recent"
+        ],
+        "correct": "All"
+      },
+      {
+        "title": "Units",
+        "options": [
+          "Metric",
+          "Imperial"
+        ],
+        "correct": "Metric"
+      },
+      {
+        "title": "Counter",
+        "options": [
+          "Visible",
+          "Hidden"
+        ],
+        "correct": "Visible"
+      },
+      {
+        "title": "Language",
+        "options": [
+          "French",
+          "English"
+        ],
+        "correct": "English"
+      },
+      {
+        "title": "Clock",
+        "options": [
+          "Digital",
+          "Analog"
+        ],
+        "correct": "Analog"
+      },
+      {
+        "title": "Scale",
+        "options": [
+          "Wide",
+          "Normal"
+        ],
+        "correct": "Wide"
+      },
+      {
+        "title": "Labels",
+        "options": [
+          "Brief",
+          "Full"
+        ],
+        "correct": "Brief"
+      }
+    ]
+  },
+  {
+    "id": "task-3",
+    "steps": 14,
+    "goal": "Set Region to North, Density to Compact, Layout to Horizontal, Labels to Full, Motion to Smooth, Preview to Large, Mode to Quiet, Clock to Analog, Palette to Ocean, Archive to Monthly, Panel to List, Counter to Hidden, Spacing to Loose, Language to English, then finish on SUMMARY.",
+    "pages": [
+      {
+        "title": "Density",
+        "options": [
+          "Compact",
+          "Spacious"
+        ],
+        "correct": "Compact"
+      },
+      {
+        "title": "Palette",
+        "options": [
+          "Forest",
+          "Ocean"
+        ],
+        "correct": "Ocean"
+      },
+      {
+        "title": "Panel",
+        "options": [
+          "List",
+          "Grid"
+        ],
+        "correct": "List"
+      },
+      {
+        "title": "Region",
+        "options": [
+          "South",
+          "North"
+        ],
+        "correct": "North"
+      },
+      {
+        "title": "Preview",
+        "options": [
+          "Small",
+          "Large"
+        ],
+        "correct": "Large"
+      },
+      {
+        "title": "Layout",
+        "options": [
+          "Horizontal",
+          "Vertical"
+        ],
+        "correct": "Horizontal"
+      },
+      {
+        "title": "Labels",
+        "options": [
+          "Full",
+          "Brief"
+        ],
+        "correct": "Full"
+      },
+      {
+        "title": "Language",
+        "options": [
+          "English",
+          "French"
+        ],
+        "correct": "English"
+      },
+      {
+        "title": "Mode",
+        "options": [
+          "Focus",
+          "Quiet"
+        ],
+        "correct": "Quiet"
+      },
+      {
+        "title": "Archive",
+        "options": [
+          "Monthly",
+          "Weekly"
+        ],
+        "correct": "Monthly"
+      },
+      {
+        "title": "Motion",
+        "options": [
+          "Smooth",
+          "Static"
+        ],
+        "correct": "Smooth"
+      },
+      {
+        "title": "Spacing",
+        "options": [
+          "Loose",
+          "Tight"
+        ],
+        "correct": "Loose"
+      },
+      {
+        "title": "Clock",
+        "options": [
+          "Digital",
+          "Analog"
+        ],
+        "correct": "Analog"
+      },
+      {
+        "title": "Counter",
+        "options": [
+          "Hidden",
+          "Visible"
+        ],
+        "correct": "Hidden"
+      }
+    ]
+  },
+  {
+    "id": "task-4",
+    "steps": 16,
+    "goal": "Configure this workspace. Use Vertical for Layout; Compact for Density; Focus for Mode; Ocean for Palette; Wide for Scale; Analog for Clock; North for Region; English for Language; Sans for Font; Sunday for Calendar; Brief for Labels; Dim for Display; Orange for Accent; Visible for Counter; List for Panel; Bars for Chart. Finish at SUMMARY.",
+    "pages": [
+      {
+        "title": "Labels",
+        "options": [
+          "Brief",
+          "Full"
+        ],
+        "correct": "Brief"
+      },
+      {
+        "title": "Chart",
+        "options": [
+          "Lines",
+          "Bars"
+        ],
+        "correct": "Bars"
+      },
+      {
+        "title": "Mode",
+        "options": [
+          "Quiet",
+          "Focus"
+        ],
+        "correct": "Focus"
+      },
+      {
+        "title": "Display",
+        "options": [
+          "Dim",
+          "Bright"
+        ],
+        "correct": "Dim"
+      },
+      {
+        "title": "Font",
+        "options": [
+          "Sans",
+          "Serif"
+        ],
+        "correct": "Sans"
+      },
+      {
+        "title": "Panel",
+        "options": [
+          "Grid",
+          "List"
+        ],
+        "correct": "List"
+      },
+      {
+        "title": "Palette",
+        "options": [
+          "Ocean",
+          "Forest"
+        ],
+        "correct": "Ocean"
+      },
+      {
+        "title": "Scale",
+        "options": [
+          "Normal",
+          "Wide"
+        ],
+        "correct": "Wide"
+      },
+      {
+        "title": "Calendar",
+        "options": [
+          "Sunday",
+          "Monday"
+        ],
+        "correct": "Sunday"
+      },
+      {
+        "title": "Density",
+        "options": [
+          "Spacious",
+          "Compact"
+        ],
+        "correct": "Compact"
+      },
+      {
+        "title": "Region",
+        "options": [
+          "North",
+          "South"
+        ],
+        "correct": "North"
+      },
+      {
+        "title": "Language",
+        "options": [
+          "English",
+          "French"
+        ],
+        "correct": "English"
+      },
+      {
+        "title": "Layout",
+        "options": [
+          "Vertical",
+          "Horizontal"
+        ],
+        "correct": "Vertical"
+      },
+      {
+        "title": "Counter",
+        "options": [
+          "Visible",
+          "Hidden"
+        ],
+        "correct": "Visible"
+      },
+      {
+        "title": "Accent",
+        "options": [
+          "Orange",
+          "Purple"
+        ],
+        "correct": "Orange"
+      },
+      {
+        "title": "Clock",
+        "options": [
+          "Analog",
+          "Digital"
+        ],
+        "correct": "Analog"
+      }
+    ]
+  },
+  {
+    "id": "task-5",
+    "steps": 20,
+    "goal": "Set Calendar to Monday, Archive to Monthly, Scale to Normal, Palette to Ocean, Chart to Lines, Font to Sans, Preview to Large, Clock to Digital, Display to Dim, Accent to Purple, Language to French, Region to North, Theme to Lunar, Filter to All, Mode to Quiet, Counter to Hidden, Spacing to Loose, Motion to Static, Density to Spacious, Sorting to Oldest, then finish on SUMMARY.",
+    "pages": [
+      {
+        "title": "Density",
+        "options": [
+          "Spacious",
+          "Compact"
+        ],
+        "correct": "Spacious"
+      },
+      {
+        "title": "Mode",
+        "options": [
+          "Quiet",
+          "Focus"
+        ],
+        "correct": "Quiet"
+      },
+      {
+        "title": "Display",
+        "options": [
+          "Dim",
+          "Bright"
+        ],
+        "correct": "Dim"
+      },
+      {
+        "title": "Region",
+        "options": [
+          "North",
+          "South"
+        ],
+        "correct": "North"
+      },
+      {
+        "title": "Accent",
+        "options": [
+          "Purple",
+          "Orange"
+        ],
+        "correct": "Purple"
+      },
+      {
+        "title": "Theme",
+        "options": [
+          "Lunar",
+          "Solar"
+        ],
+        "correct": "Lunar"
+      },
+      {
+        "title": "Spacing",
+        "options": [
+          "Loose",
+          "Tight"
+        ],
+        "correct": "Loose"
+      },
+      {
+        "title": "Clock",
+        "options": [
+          "Analog",
+          "Digital"
+        ],
+        "correct": "Digital"
+      },
+      {
+        "title": "Font",
+        "options": [
+          "Serif",
+          "Sans"
+        ],
+        "correct": "Sans"
+      },
+      {
+        "title": "Filter",
+        "options": [
+          "All",
+          "Recent"
+        ],
+        "correct": "All"
+      },
+      {
+        "title": "Archive",
+        "options": [
+          "Monthly",
+          "Weekly"
+        ],
+        "correct": "Monthly"
+      },
+      {
+        "title": "Motion",
+        "options": [
+          "Smooth",
+          "Static"
+        ],
+        "correct": "Static"
+      },
+      {
+        "title": "Palette",
+        "options": [
+          "Forest",
+          "Ocean"
+        ],
+        "correct": "Ocean"
+      },
+      {
+        "title": "Language",
+        "options": [
+          "English",
+          "French"
+        ],
+        "correct": "French"
+      },
+      {
+        "title": "Scale",
+        "options": [
+          "Normal",
+          "Wide"
+        ],
+        "correct": "Normal"
+      },
+      {
+        "title": "Preview",
+        "options": [
+          "Large",
+          "Small"
+        ],
+        "correct": "Large"
+      },
+      {
+        "title": "Sorting",
+        "options": [
+          "Newest",
+          "Oldest"
+        ],
+        "correct": "Oldest"
+      },
+      {
+        "title": "Chart",
+        "options": [
+          "Bars",
+          "Lines"
+        ],
+        "correct": "Lines"
+      },
+      {
+        "title": "Counter",
+        "options": [
+          "Hidden",
+          "Visible"
+        ],
+        "correct": "Hidden"
+      },
+      {
+        "title": "Calendar",
+        "options": [
+          "Sunday",
+          "Monday"
+        ],
+        "correct": "Monday"
+      }
+    ]
+  },
+  {
+    "id": "task-6",
+    "steps": 24,
+    "goal": "Configure this workspace. Use South for Region; Ocean for Palette; Sunday for Calendar; Smooth for Motion; Hidden for Counter; Focus for Mode; Metric for Units; Full for Labels; Normal for Scale; Tight for Spacing; Solar for Theme; List for Panel; Purple for Accent; All for Filter; Lines for Chart; Sans for Font; Oldest for Sorting; Digital for Clock; Spacious for Density; Small for Preview; Horizontal for Layout; Bright for Display; French for Language; Weekly for Archive. Finish at SUMMARY.",
+    "pages": [
+      {
+        "title": "Scale",
+        "options": [
+          "Wide",
+          "Normal"
+        ],
+        "correct": "Normal"
+      },
+      {
+        "title": "Theme",
+        "options": [
+          "Lunar",
+          "Solar"
+        ],
+        "correct": "Solar"
+      },
+      {
+        "title": "Calendar",
+        "options": [
+          "Monday",
+          "Sunday"
+        ],
+        "correct": "Sunday"
+      },
+      {
+        "title": "Font",
+        "options": [
+          "Serif",
+          "Sans"
+        ],
+        "correct": "Sans"
+      },
+      {
+        "title": "Mode",
+        "options": [
+          "Quiet",
+          "Focus"
+        ],
+        "correct": "Focus"
+      },
+      {
+        "title": "Sorting",
+        "options": [
+          "Oldest",
+          "Newest"
+        ],
+        "correct": "Oldest"
+      },
+      {
+        "title": "Counter",
+        "options": [
+          "Hidden",
+          "Visible"
+        ],
+        "correct": "Hidden"
+      },
+      {
+        "title": "Spacing",
+        "options": [
+          "Loose",
+          "Tight"
+        ],
+        "correct": "Tight"
+      },
+      {
+        "title": "Panel",
+        "options": [
+          "List",
+          "Grid"
+        ],
+        "correct": "List"
+      },
+      {
+        "title": "Palette",
+        "options": [
+          "Forest",
+          "Ocean"
+        ],
+        "correct": "Ocean"
+      },
+      {
+        "title": "Motion",
+        "options": [
+          "Smooth",
+          "Static"
+        ],
+        "correct": "Smooth"
+      },
+      {
+        "title": "Filter",
+        "options": [
+          "All",
+          "Recent"
+        ],
+        "correct": "All"
+      },
+      {
+        "title": "Layout",
+        "options": [
+          "Horizontal",
+          "Vertical"
+        ],
+        "correct": "Horizontal"
+      },
+      {
+        "title": "Clock",
+        "options": [
+          "Analog",
+          "Digital"
+        ],
+        "correct": "Digital"
+      },
+      {
+        "title": "Preview",
+        "options": [
+          "Small",
+          "Large"
+        ],
+        "correct": "Small"
+      },
+      {
+        "title": "Density",
+        "options": [
+          "Compact",
+          "Spacious"
+        ],
+        "correct": "Spacious"
+      },
+      {
+        "title": "Labels",
+        "options": [
+          "Brief",
+          "Full"
+        ],
+        "correct": "Full"
+      },
+      {
+        "title": "Display",
+        "options": [
+          "Dim",
+          "Bright"
+        ],
+        "correct": "Bright"
+      },
+      {
+        "title": "Units",
+        "options": [
+          "Metric",
+          "Imperial"
+        ],
+        "correct": "Metric"
+      },
+      {
+        "title": "Language",
+        "options": [
+          "English",
+          "French"
+        ],
+        "correct": "French"
+      },
+      {
+        "title": "Accent",
+        "options": [
+          "Orange",
+          "Purple"
+        ],
+        "correct": "Purple"
+      },
+      {
+        "title": "Region",
+        "options": [
+          "North",
+          "South"
+        ],
+        "correct": "South"
+      },
+      {
+        "title": "Archive",
+        "options": [
+          "Weekly",
+          "Monthly"
+        ],
+        "correct": "Weekly"
+      },
+      {
+        "title": "Chart",
+        "options": [
+          "Bars",
+          "Lines"
+        ],
+        "correct": "Lines"
+      }
+    ]
+  }
+]

@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "goal_sha256": "4746b383a7549bbab47b7af4dd41316ef5567d57cd6690b50ef35371197be4d5",
+  "criteria": [
+    {
+      "subject": "alignment",
+      "value": "left"
+    },
+    {
+      "subject": "background",
+      "value": "light"
+    },
+    {
+      "subject": "badge",
+      "value": "dot"
+    },
+    {
+      "subject": "borders",
+      "value": "square"
+    },
+    {
+      "subject": "contrast",
+      "value": "strong"
+    },
+    {
+      "subject": "cursor",
+      "value": "block"
+    },
+    {
+      "subject": "date",
+      "value": "short"
+    },
+    {
+      "subject": "export",
+      "value": "text"
+    },
+    {
+      "subject": "grouping",
+      "value": "day"
+    },
+    {
+      "subject": "history",
+      "value": "keep"
+    },
+    {
+      "subject": "navigation",
+      "value": "sidebar"
+    },
+    {
+      "subject": "notes",
+      "value": "inline"
+    },
+    {
+      "subject": "notifications",
+      "value": "silent"
+    },
+    {
+      "subject": "paper",
+      "value": "letter"
+    },
+    {
+      "subject": "quality",
+      "value": "standard"
+    },
+    {
+      "subject": "speed",
+      "value": "slow"
+    },
+    {
+      "subject": "storage",
+      "value": "local"
+    },
+    {
+      "subject": "view",
+      "value": "cards"
+    }
+  ]
+}

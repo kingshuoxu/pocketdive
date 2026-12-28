@@ -1,0 +1,5 @@
+[
+ {"id":"write-reopen","goal":"Theme = Dark; Volume = Quiet; finish at SUMMARY","pages":[{"title":"Theme","options":["Light","Dark"],"correct":"Dark","initial":"Light"},{"title":"Volume","options":["Quiet","Loud"],"correct":"Quiet","initial":"Quiet"}],"expected":{"Theme":"Dark","Volume":"Quiet","Language":"English"},"touches":1,"completed":true},
+ {"id":"write-fails","goal":"Theme = Dark; Volume = Quiet; finish at SUMMARY","pages":[{"title":"Volume","options":["Loud","Quiet"],"correct":"Quiet","initial":"Loud","fail_write":true},{"title":"Theme","options":["Dark","Light"],"correct":"Dark","initial":"Light"}],"expected":{"Theme":"Dark","Volume":"Loud","Language":"English"},"touches":2,"completed":false},
+ {"id":"already-satisfied","goal":"Layout = Grid; Accent = Blue; finish at SUMMARY","pages":[{"title":"Accent","options":["Blue","Red"],"correct":"Blue","initial":"Blue"},{"title":"Layout","options":["List","Grid"],"correct":"Grid","initial":"Grid"}],"expected":{"Accent":"Blue","Layout":"Grid","Language":"English"},"touches":0,"completed":true}
+]

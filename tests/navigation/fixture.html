@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset="utf-8">
+<title>Sandbox</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#f5f7fb;color:#101729;font:36px Arial,"Noto Sans CJK SC",sans-serif}
+main {padding:90px 42px}
+h1 {font:normal 44px Arial,"Noto Sans CJK SC",sans-serif;margin:0 0 65px 12px}
+button,p {background:white;border:2px solid #e4e8ef;padding:32px 32px;text-align:left;display:block;font:inherit;color:inherit;border-radius:16px;margin:32px 0}
+button {width:384px;height:115px}
+button.right {margin-left:auto;text-align:right}
+html:lang(zh) body, html:lang(zh) button, html:lang(zh) p {font:32px "Noto Sans CJK SC",sans-serif;color:#111}
+html:lang(zh) h1 {font:40px "Noto Sans CJK SC",sans-serif}
+</style></head><body><main></main>
+<script>
+"use strict";
+const app=APPLICATION_DATA, fault=DISK_FAULT, main=document.querySelector("main");
+const records=[], writes=[], decisions={}, stored=JSON.parse(localStorage.getItem("panel")||"null");
+if(app.lang==="chi_sim") document.documentElement.lang="zh";
+function add(tag,label,cb) {
+  const el=document.createElement(tag); el.textContent=label;
+  if (cb) {
+    el.onclick = () => {records.push(label);cb()};
+    if ((main.childElementCount%2===0) !== app.mirror) el.className="right";
+  }
+  main.append(el)
+}
+function summary(data) {
+  main.replaceChildren();add("h1",app.summary);
+  for (const [key,value] of Object.entries(data)) add("p",key+(app.lang==="eng"?": ":" = ")+value);
+}
+function fieldView(fields) {
+  const key=Object.keys(fields).find(k=>!(k in decisions));
+  if(!key) {
+    if(!fault){
+      localStorage.setItem("panel",JSON.stringify(decisions));
+      writes.push({...decisions});
+    }
+    summary(decisions);return;
+  }
+  main.replaceChildren();add("h1",key);
+  for(const value of fields[key]) add("button",value,()=>{decisions[key]=value;fieldView(fields)});
+}
+function browse(group,depth=0) {
+  if (group.fields) {fieldView(group.fields);return}
+  main.replaceChildren();add("h1",app.title);
+  for(const [label,sub] of Object.entries(group)) add("button",label,()=>browse(sub,depth+1));
+  if(depth) add("button",app.lang==="eng"?"Main menu":"返回首页",()=>browse(app.menu));
+}
+if(stored) summary(stored); else browse(app.menu);
+</script></body></html>

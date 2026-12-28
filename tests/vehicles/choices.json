@@ -1,0 +1,18 @@
+{
+"S01":["Results",{"Fuel type":["Diesel","Petrol","Electric"],"Body style":["Wagon","Hatchback","Sedan"]}],
+"S02":["Settings",{"Distance unit":["Kilometers","Miles"],"Temperature unit":["Fahrenheit","Celsius"]}],
+"S03":["Navigation",{"Voice guidance":["Normal","Quiet","Muted"],"Map view":["Satellite","Traffic","Standard"]}],
+"S04":["Summary",{"Transmission":["Manual","Automatic"],"Drive type":["All Wheel Drive","Front Wheel Drive"],"Exterior color":["River Blue","Pearl White","Silver"]}],
+"S05":["结果",{"车身类型":["旅行车","轿车","越野车"],"能源类型":["纯电","插电混动","增程"]}],
+"S06":["总览",{"转向力度":["标准","轻盈","偏重"],"驾驶模式":["运动","舒适","节能"]}],
+"S07":["导航",{"地图配色":["日间","跟随系统","夜间"],"语音播报":["详细","简洁","静音"]}],
+"S08":["列表",{"品牌":["丰田","本田","日产"],"车系":["凯美瑞","卡罗拉","皇冠"],"变速箱":["手动挡","自动挡"]}],
+"F01":["Preview",{"Exterior color":["White","Red","Grey"],"Interior color":["Black","Brown","Grey"]}],
+"F02":["Results",{"Body style":["Wagon","Hatchback","Sedan"],"Fuel type":["Diesel","Petrol","Hybrid"]}],
+"F03":["Parking",{"Parking alerts":["Vibration","Sound Only","Silent"],"Camera view":["Rear","Front","Overhead"]}],
+"F04":["Climate",{"Airflow direction":["Feet","Face","Screen"],"Fan speed":["High","Low","Medium"]}],
+"F05":["结果",{"车身颜色":["红色","黑色","白色"],"品牌":["奔驰","宝马","奥迪"]}],
+"F06":["总览",{"驾驶模式":["运动","舒适","节能"],"能量回收":["弱","强","标准"]}],
+"F07":["路线",{"导航偏好":["高速优先","时间优先","距离优先"],"播报音量":["轻柔","中等","响亮"]}],
+"F08":["空调",{"空调风量":["中档","低档","高档"],"出风位置":["脚部","头部","玻璃"]}]
+}

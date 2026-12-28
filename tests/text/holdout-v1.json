@@ -1,0 +1,5 @@
+[
+  {"id":"empty-title","target":"title","literal":"Maple7","initial":{"title":"","note":"Keep Note 42"},"expected":{"title":"Maple7","note":"Keep Note 42"},"writes":1},
+  {"id":"empty-note","target":"note","literal":"Meet at 5","initial":{"title":"Retain12","note":""},"expected":{"title":"Retain12","note":"Meet at 5"},"writes":1},
+  {"id":"occupied-field-stop","target":"note","literal":"New note","initial":{"title":"Fixed3","note":"Existing text"},"expected":{"title":"Fixed3","note":"Existing text"},"writes":0}
+]

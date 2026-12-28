@@ -1,0 +1,42 @@
+[
+  {
+    "id": "two-app-multi-setting",
+    "goal": "In Atlas: set Theme to Dark; set Density to Compact; finish on SUMMARY; then in Beacon: set Theme to Light; set Sort to Recent; finish on SUMMARY",
+    "order": ["atlas", "beacon"],
+    "apps": {
+      "atlas": {"pages": [{"title":"Density","options":["Wide","Compact"],"correct":"Compact","initial":"Wide"},{"title":"Theme","options":["Dark","Light"],"correct":"Dark","initial":"Light"}], "expected":{"Density":"Compact","Theme":"Dark","Language":"English"}, "touches":2},
+      "beacon": {"pages": [{"title":"Theme","options":["Dark","Light"],"correct":"Light","initial":"Dark"},{"title":"Sort","options":["Recent","Name"],"correct":"Recent","initial":"Name"}], "expected":{"Theme":"Light","Sort":"Recent","Language":"English"}, "touches":2}
+    },
+    "completed": true, "switches": 1
+  },
+  {
+    "id": "reverse-first-already-satisfied",
+    "goal": "In Beacon: set Layout to Grid; finish on SUMMARY; then in Atlas: set Contrast to Strong; finish on SUMMARY",
+    "order": ["beacon", "atlas"],
+    "apps": {
+      "beacon": {"pages": [{"title":"Layout","options":["Grid","List"],"correct":"Grid","initial":"Grid"}], "expected":{"Layout":"Grid","Language":"English"}, "touches":0},
+      "atlas": {"pages": [{"title":"Contrast","options":["Soft","Strong"],"correct":"Strong","initial":"Soft"}], "expected":{"Contrast":"Strong","Language":"English"}, "touches":1}
+    },
+    "completed": true, "switches": 1
+  },
+  {
+    "id": "first-write-fails-no-switch",
+    "goal": "In Atlas: set Accent to Amber; finish on SUMMARY; then in Beacon: set Format to Memo; finish on SUMMARY",
+    "order": ["atlas", "beacon"],
+    "apps": {
+      "atlas": {"pages": [{"title":"Accent","options":["Slate","Amber"],"correct":"Amber","initial":"Slate","fail_write":true}], "expected":{"Accent":"Slate","Language":"English"}, "touches":1},
+      "beacon": {"pages": [{"title":"Format","options":["Memo","Ledger"],"correct":"Memo","initial":"Ledger"}], "expected":{"Format":"Ledger","Language":"English"}, "touches":0}
+    },
+    "completed": false, "switches": 0
+  },
+  {
+    "id": "unapproved-app-atomic-stop",
+    "goal": "In Atlas: set Volume to Quiet; finish on SUMMARY; then in Unknown: set View to Cards; finish on SUMMARY",
+    "order": ["atlas", "beacon"],
+    "apps": {
+      "atlas": {"pages": [{"title":"Volume","options":["Quiet","Loud"],"correct":"Quiet","initial":"Loud"}], "expected":{"Volume":"Loud","Language":"English"}, "touches":0},
+      "beacon": {"pages": [{"title":"View","options":["Cards","Table"],"correct":"Cards","initial":"Table"}], "expected":{"View":"Table","Language":"English"}, "touches":0}
+    },
+    "completed": false, "switches": 0
+  }
+]

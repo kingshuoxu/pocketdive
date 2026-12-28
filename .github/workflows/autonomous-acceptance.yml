@@ -1,0 +1,198 @@
+name: Autonomous frozen mobile tasks
+on:
+  push:
+    branches: [autonomous-agent-prototype, codex/grounded-planner]
+    paths: ['*.py', 'tools/**', '.github/workflows/autonomous-acceptance.yml', 'tests/**']
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Frozen suite (v1 is diagnostic; v2 is fresh)
+        type: choice
+        options: [v2, v1]
+        default: v2
+      shard:
+        description: Run one pair per platform, or all six tasks
+        type: choice
+        options: ['0', '1', '2', 'all']
+        default: '0'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    container: python:3.12-trixie
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install reproducible browser and Chinese OCR dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ffmpeg tesseract-ocr fonts-liberation unzip libgomp1
+          python -m pip install -r requirements-icon.txt playwright==1.62.0
+          python -m playwright install --with-deps --only-shell chromium
+          curl -fsSL --retry 2 https://deb.debian.org/debian/pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20220127+repack1-1_all.deb -o "$RUNNER_TEMP/fonts.deb"
+          echo "4a2515eb6db3978b897fef9709ed0d2b1f4c6c4df4d83d6c4ef65f71f1b1f502  $RUNNER_TEMP/fonts.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/fonts.deb" "$RUNNER_TEMP/fonts"
+          mkdir -p /usr/local/share/fonts
+          cp "$RUNNER_TEMP"/fonts/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc /usr/local/share/fonts/
+          fc-cache -f
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata -o "$RUNNER_TEMP/chi_sim.traineddata"
+          echo "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  $RUNNER_TEMP/chi_sim.traineddata" | sha256sum -c -
+          cp "$RUNNER_TEMP/chi_sim.traineddata" /usr/share/tesseract-ocr/5/tessdata/
+          tesseract --version
+          fc-match 'Noto Sans CJK SC'
+      - name: Check bilingual tasks and autonomous navigation
+        env:
+          OMP_THREAD_LIMIT: '1'
+        run: |
+          set -euo pipefail
+          bash tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+          planner=$!
+          trap 'kill "$planner" 2>/dev/null || true' EXIT
+          for _ in {1..240}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+            kill -0 "$planner" || { tail -30 "$RUNNER_TEMP/local-model.log"; exit 1; }
+            sleep 2
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          python tools/vehicle_web_acceptance.py --model-actions
+          python tools/navigation_acceptance.py
+  tasks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        shard: ${{ fromJSON(github.event_name == 'push' && '[0]' || (inputs.shard == 'all' && '[0,1,2]' || format('[{0}]',inputs.shard))) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      PLANNER_SMOKE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/codex/grounded-planner' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: runner.os == 'macOS'
+        with:
+          node-version: 22
+      - name: Prepare Android KVM
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr unzip openjdk-17-jdk-headless
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/pocket-android-sdk" ANDROID_HOME="$RUNNER_TEMP/pocket-android-sdk"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/pocket-avd" ANDROID_USER_HOME="$RUNNER_TEMP/pocket-android-user"
+          printf 'ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\nANDROID_AVD_HOME=%s\nANDROID_USER_HOME=%s\n' \
+            "$ANDROID_SDK_ROOT" "$ANDROID_HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_USER_HOME"
+          bash tools/bootstrap_ci_android.sh
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+      - name: Prepare iOS Appium
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          for tool in ffmpeg tesseract; do command -v "$tool" >/dev/null || brew install "$tool"; done
+          npm install --prefix "$RUNNER_TEMP/test-appium" appium@3.2.0
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" driver install xcuitest@10.43.1
+      - name: Android autonomous simulator tasks
+        if: runner.os == 'Linux'
+        env:
+          SHARD: ${{ matrix.shard }}
+          SUITE: ${{ inputs.suite || 'v2' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+          planner=$!
+          trap 'if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; adb -s emulator-5554 emu kill || true' EXIT
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+          bash tests/android/build.sh "$RUNNER_TEMP/pocket-fixture"
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
+            -gpu swiftshader -port 5554 > "$RUNNER_TEMP/pocket-emulator.log" 2>&1 &
+          timeout 120 adb -s emulator-5554 wait-for-device
+          timeout 120 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+          adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
+          for _ in {1..240}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+            kill -0 "$planner"; sleep 2
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          extra=()
+          if [[ "$PLANNER_SMOKE" == true ]]; then extra+=(--model-actions-only); fi
+          python3 tools/long_task_acceptance.py "${extra[@]}" --serial emulator-5554 --shard "$SHARD" --suite "$SUITE" --provider local
+      - name: iOS autonomous simulator tasks
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          SHARD: ${{ matrix.shard }}
+          SUITE: ${{ inputs.suite || 'v2' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+          planner=$!
+          fixture="$RUNNER_TEMP/PocketDiveFixture.app"
+          mkdir -p "$fixture"
+          cp tests/ios/Info.plist "$fixture/"
+          xcrun --sdk iphonesimulator swiftc -parse-as-library \
+            -target "$(uname -m)-apple-ios17.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            tests/ios/LongTask.swift -o "$fixture/PocketDiveFixture"
+          codesign --force --sign - "$fixture"
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          data=json.load(sys.stdin)["devices"]
+          for runtime in sorted(data,key=lambda key:tuple(int(v) for v in key.split("iOS-")[-1].split("-")) if "iOS-" in key else (),reverse=True):
+              for d in data[runtime]:
+                  if "iOS-" in runtime and d["name"].startswith("iPhone") and d.get("isAvailable"):
+                      print(d["udid"])
+                      sys.exit()
+          sys.exit("No preinstalled iPhone simulator")
+          ')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time "9:41"
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 > "$RUNNER_TEMP/ios-appium.log" 2>&1 &
+          server=$!
+          trap 'if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
+          for _ in {1..40}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
+            kill -0 "$server"; sleep 1
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
+          for _ in {1..240}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+            kill -0 "$planner"; sleep 2
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          extra=()
+          if [[ "$PLANNER_SMOKE" == true ]]; then extra+=(--model-actions-only); fi
+          python3 tools/long_task_acceptance.py "${extra[@]}" --simulator "$udid" --fixture "$fixture" --shard "$SHARD" --suite "$SUITE" --provider local
+      - name: Failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          for f in "$RUNNER_TEMP/local-model.log" "$RUNNER_TEMP/pocket-emulator.log" "$RUNNER_TEMP/ios-appium.log"; do
+            if [[ -f "$f" ]]; then tail -50 "$f"; fi
+          done

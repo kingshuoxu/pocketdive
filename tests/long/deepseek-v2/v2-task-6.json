@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "goal_sha256": "8f10d9239848efc97f9cbcd2b304931003534a13ac8782c4451fc288126df901",
+  "criteria": [
+    {
+      "subject": "alignment",
+      "value": "left"
+    },
+    {
+      "subject": "background",
+      "value": "dark"
+    },
+    {
+      "subject": "badge",
+      "value": "count"
+    },
+    {
+      "subject": "borders",
+      "value": "rounded"
+    },
+    {
+      "subject": "contrast",
+      "value": "soft"
+    },
+    {
+      "subject": "cursor",
+      "value": "beam"
+    },
+    {
+      "subject": "date",
+      "value": "short"
+    },
+    {
+      "subject": "export",
+      "value": "pdf"
+    },
+    {
+      "subject": "header",
+      "value": "decorated"
+    },
+    {
+      "subject": "history",
+      "value": "forget"
+    },
+    {
+      "subject": "marker",
+      "value": "circle"
+    },
+    {
+      "subject": "navigation",
+      "value": "sidebar"
+    },
+    {
+      "subject": "notes",
+      "value": "separate"
+    },
+    {
+      "subject": "notifications",
+      "value": "banner"
+    },
+    {
+      "subject": "numbers",
+      "value": "whole"
+    },
+    {
+      "subject": "orientation",
+      "value": "landscape"
+    },
+    {
+      "subject": "paper",
+      "value": "letter"
+    },
+    {
+      "subject": "quality",
+      "value": "standard"
+    },
+    {
+      "subject": "schedule",
+      "value": "morning"
+    },
+    {
+      "subject": "search",
+      "value": "broad"
+    },
+    {
+      "subject": "selection",
+      "value": "multiple"
+    },
+    {
+      "subject": "speed",
+      "value": "slow"
+    },
+    {
+      "subject": "storage",
+      "value": "local"
+    },
+    {
+      "subject": "view",
+      "value": "table"
+    },
+    {
+      "subject": "volume",
+      "value": "low"
+    },
+    {
+      "subject": "wallpaper",
+      "value": "cloud"
+    }
+  ]
+}

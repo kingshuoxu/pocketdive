@@ -1,0 +1,852 @@
+[
+  {
+    "id": "v2-task-1",
+    "steps": 10,
+    "goal": "I want the following preferences: Paper = Legal, Date = Long, Background = Dark, Selection = Multiple, Contrast = Strong, Profile = Personal, Alignment = Left, Badge = Dot, View = Table, Navigation = Sidebar. Finish at SUMMARY.",
+    "pages": [
+      {
+        "title": "Alignment",
+        "options": [
+          "Left",
+          "Center"
+        ],
+        "correct": "Left"
+      },
+      {
+        "title": "Background",
+        "options": [
+          "Dark",
+          "Light"
+        ],
+        "correct": "Dark"
+      },
+      {
+        "title": "View",
+        "options": [
+          "Cards",
+          "Table"
+        ],
+        "correct": "Table"
+      },
+      {
+        "title": "Paper",
+        "options": [
+          "Letter",
+          "Legal"
+        ],
+        "correct": "Legal"
+      },
+      {
+        "title": "Date",
+        "options": [
+          "Short",
+          "Long"
+        ],
+        "correct": "Long"
+      },
+      {
+        "title": "Profile",
+        "options": [
+          "Shared",
+          "Personal"
+        ],
+        "correct": "Personal"
+      },
+      {
+        "title": "Contrast",
+        "options": [
+          "Soft",
+          "Strong"
+        ],
+        "correct": "Strong"
+      },
+      {
+        "title": "Badge",
+        "options": [
+          "Count",
+          "Dot"
+        ],
+        "correct": "Dot"
+      },
+      {
+        "title": "Selection",
+        "options": [
+          "Multiple",
+          "Single"
+        ],
+        "correct": "Multiple"
+      },
+      {
+        "title": "Navigation",
+        "options": [
+          "Sidebar",
+          "Tabs"
+        ],
+        "correct": "Sidebar"
+      }
+    ]
+  },
+  {
+    "id": "v2-task-2",
+    "steps": 12,
+    "goal": "Customize the workspace with Morning as the Schedule; Square as the Borders; Long as the Date; Soft as the Contrast; Cloud as the Wallpaper; Decimal as the Numbers; Light as the Background; Sidebar as the Navigation; Medium as the Volume; Multiple as the Selection; Local as the Storage; Standard as the Quality. Stop when you see SUMMARY.",
+    "pages": [
+      {
+        "title": "Borders",
+        "options": [
+          "Rounded",
+          "Square"
+        ],
+        "correct": "Square"
+      },
+      {
+        "title": "Storage",
+        "options": [
+          "Portable",
+          "Local"
+        ],
+        "correct": "Local"
+      },
+      {
+        "title": "Wallpaper",
+        "options": [
+          "Cloud",
+          "Stone"
+        ],
+        "correct": "Cloud"
+      },
+      {
+        "title": "Volume",
+        "options": [
+          "Low",
+          "Medium"
+        ],
+        "correct": "Medium"
+      },
+      {
+        "title": "Selection",
+        "options": [
+          "Multiple",
+          "Single"
+        ],
+        "correct": "Multiple"
+      },
+      {
+        "title": "Contrast",
+        "options": [
+          "Soft",
+          "Strong"
+        ],
+        "correct": "Soft"
+      },
+      {
+        "title": "Background",
+        "options": [
+          "Dark",
+          "Light"
+        ],
+        "correct": "Light"
+      },
+      {
+        "title": "Quality",
+        "options": [
+          "Standard",
+          "High"
+        ],
+        "correct": "Standard"
+      },
+      {
+        "title": "Navigation",
+        "options": [
+          "Tabs",
+          "Sidebar"
+        ],
+        "correct": "Sidebar"
+      },
+      {
+        "title": "Numbers",
+        "options": [
+          "Whole",
+          "Decimal"
+        ],
+        "correct": "Decimal"
+      },
+      {
+        "title": "Schedule",
+        "options": [
+          "Evening",
+          "Morning"
+        ],
+        "correct": "Morning"
+      },
+      {
+        "title": "Date",
+        "options": [
+          "Short",
+          "Long"
+        ],
+        "correct": "Long"
+      }
+    ]
+  },
+  {
+    "id": "v2-task-3",
+    "steps": 14,
+    "goal": "For this workspace, make Badge Dot, make Wallpaper Cloud, make Navigation Sidebar, make History Keep, make Notifications Silent, make Orientation Landscape, make Notes Separate, make Search Exact, make Header Plain, make Borders Square, make Storage Local, make Date Short, make Grouping Week, make Cursor Block. End on SUMMARY.",
+    "pages": [
+      {
+        "title": "Badge",
+        "options": [
+          "Dot",
+          "Count"
+        ],
+        "correct": "Dot"
+      },
+      {
+        "title": "Notes",
+        "options": [
+          "Separate",
+          "Inline"
+        ],
+        "correct": "Separate"
+      },
+      {
+        "title": "Cursor",
+        "options": [
+          "Block",
+          "Beam"
+        ],
+        "correct": "Block"
+      },
+      {
+        "title": "Header",
+        "options": [
+          "Plain",
+          "Decorated"
+        ],
+        "correct": "Plain"
+      },
+      {
+        "title": "Search",
+        "options": [
+          "Broad",
+          "Exact"
+        ],
+        "correct": "Exact"
+      },
+      {
+        "title": "Wallpaper",
+        "options": [
+          "Stone",
+          "Cloud"
+        ],
+        "correct": "Cloud"
+      },
+      {
+        "title": "Navigation",
+        "options": [
+          "Sidebar",
+          "Tabs"
+        ],
+        "correct": "Sidebar"
+      },
+      {
+        "title": "Date",
+        "options": [
+          "Short",
+          "Long"
+        ],
+        "correct": "Short"
+      },
+      {
+        "title": "Notifications",
+        "options": [
+          "Silent",
+          "Banner"
+        ],
+        "correct": "Silent"
+      },
+      {
+        "title": "History",
+        "options": [
+          "Keep",
+          "Forget"
+        ],
+        "correct": "Keep"
+      },
+      {
+        "title": "Storage",
+        "options": [
+          "Local",
+          "Portable"
+        ],
+        "correct": "Local"
+      },
+      {
+        "title": "Grouping",
+        "options": [
+          "Week",
+          "Day"
+        ],
+        "correct": "Week"
+      },
+      {
+        "title": "Orientation",
+        "options": [
+          "Portrait",
+          "Landscape"
+        ],
+        "correct": "Landscape"
+      },
+      {
+        "title": "Borders",
+        "options": [
+          "Square",
+          "Rounded"
+        ],
+        "correct": "Square"
+      }
+    ]
+  },
+  {
+    "id": "v2-task-4",
+    "steps": 18,
+    "goal": "I want the following preferences: Cursor = Block, Quality = Standard, Borders = Square, Badge = Dot, Notes = Inline, Navigation = Sidebar, Storage = Local, Date = Short, Export = Text, Contrast = Strong, Paper = Letter, History = Keep, Speed = Slow, Grouping = Day, View = Cards, Background = Light, Alignment = Left, Notifications = Silent. Finish at SUMMARY.",
+    "pages": [
+      {
+        "title": "Notifications",
+        "options": [
+          "Silent",
+          "Banner"
+        ],
+        "correct": "Silent"
+      },
+      {
+        "title": "Date",
+        "options": [
+          "Short",
+          "Long"
+        ],
+        "correct": "Short"
+      },
+      {
+        "title": "Speed",
+        "options": [
+          "Fast",
+          "Slow"
+        ],
+        "correct": "Slow"
+      },
+      {
+        "title": "Export",
+        "options": [
+          "Text",
+          "PDF"
+        ],
+        "correct": "Text"
+      },
+      {
+        "title": "Notes",
+        "options": [
+          "Inline",
+          "Separate"
+        ],
+        "correct": "Inline"
+      },
+      {
+        "title": "Storage",
+        "options": [
+          "Portable",
+          "Local"
+        ],
+        "correct": "Local"
+      },
+      {
+        "title": "Cursor",
+        "options": [
+          "Block",
+          "Beam"
+        ],
+        "correct": "Block"
+      },
+      {
+        "title": "Paper",
+        "options": [
+          "Legal",
+          "Letter"
+        ],
+        "correct": "Letter"
+      },
+      {
+        "title": "Borders",
+        "options": [
+          "Square",
+          "Rounded"
+        ],
+        "correct": "Square"
+      },
+      {
+        "title": "Contrast",
+        "options": [
+          "Soft",
+          "Strong"
+        ],
+        "correct": "Strong"
+      },
+      {
+        "title": "Alignment",
+        "options": [
+          "Center",
+          "Left"
+        ],
+        "correct": "Left"
+      },
+      {
+        "title": "View",
+        "options": [
+          "Cards",
+          "Table"
+        ],
+        "correct": "Cards"
+      },
+      {
+        "title": "History",
+        "options": [
+          "Forget",
+          "Keep"
+        ],
+        "correct": "Keep"
+      },
+      {
+        "title": "Quality",
+        "options": [
+          "Standard",
+          "High"
+        ],
+        "correct": "Standard"
+      },
+      {
+        "title": "Grouping",
+        "options": [
+          "Week",
+          "Day"
+        ],
+        "correct": "Day"
+      },
+      {
+        "title": "Navigation",
+        "options": [
+          "Tabs",
+          "Sidebar"
+        ],
+        "correct": "Sidebar"
+      },
+      {
+        "title": "Badge",
+        "options": [
+          "Dot",
+          "Count"
+        ],
+        "correct": "Dot"
+      },
+      {
+        "title": "Background",
+        "options": [
+          "Dark",
+          "Light"
+        ],
+        "correct": "Light"
+      }
+    ]
+  },
+  {
+    "id": "v2-task-5",
+    "steps": 21,
+    "goal": "Customize the workspace with Plain as the Header; Broad as the Search; Circle as the Marker; Beam as the Cursor; Fast as the Speed; Letter as the Paper; Square as the Borders; Personal as the Profile; Morning as the Schedule; Silent as the Notifications; Tabs as the Navigation; Cloud as the Wallpaper; Short as the Date; Portable as the Storage; PDF as the Export; Multiple as the Selection; Separate as the Notes; Count as the Badge; Whole as the Numbers; Soft as the Contrast; Left as the Alignment. Stop when you see SUMMARY.",
+    "pages": [
+      {
+        "title": "Cursor",
+        "options": [
+          "Beam",
+          "Block"
+        ],
+        "correct": "Beam"
+      },
+      {
+        "title": "Search",
+        "options": [
+          "Exact",
+          "Broad"
+        ],
+        "correct": "Broad"
+      },
+      {
+        "title": "Contrast",
+        "options": [
+          "Strong",
+          "Soft"
+        ],
+        "correct": "Soft"
+      },
+      {
+        "title": "Profile",
+        "options": [
+          "Personal",
+          "Shared"
+        ],
+        "correct": "Personal"
+      },
+      {
+        "title": "Navigation",
+        "options": [
+          "Tabs",
+          "Sidebar"
+        ],
+        "correct": "Tabs"
+      },
+      {
+        "title": "Wallpaper",
+        "options": [
+          "Cloud",
+          "Stone"
+        ],
+        "correct": "Cloud"
+      },
+      {
+        "title": "Borders",
+        "options": [
+          "Rounded",
+          "Square"
+        ],
+        "correct": "Square"
+      },
+      {
+        "title": "Notes",
+        "options": [
+          "Separate",
+          "Inline"
+        ],
+        "correct": "Separate"
+      },
+      {
+        "title": "Date",
+        "options": [
+          "Short",
+          "Long"
+        ],
+        "correct": "Short"
+      },
+      {
+        "title": "Badge",
+        "options": [
+          "Dot",
+          "Count"
+        ],
+        "correct": "Count"
+      },
+      {
+        "title": "Schedule",
+        "options": [
+          "Evening",
+          "Morning"
+        ],
+        "correct": "Morning"
+      },
+      {
+        "title": "Selection",
+        "options": [
+          "Multiple",
+          "Single"
+        ],
+        "correct": "Multiple"
+      },
+      {
+        "title": "Numbers",
+        "options": [
+          "Whole",
+          "Decimal"
+        ],
+        "correct": "Whole"
+      },
+      {
+        "title": "Marker",
+        "options": [
+          "Triangle",
+          "Circle"
+        ],
+        "correct": "Circle"
+      },
+      {
+        "title": "Alignment",
+        "options": [
+          "Left",
+          "Center"
+        ],
+        "correct": "Left"
+      },
+      {
+        "title": "Notifications",
+        "options": [
+          "Silent",
+          "Banner"
+        ],
+        "correct": "Silent"
+      },
+      {
+        "title": "Export",
+        "options": [
+          "PDF",
+          "Text"
+        ],
+        "correct": "PDF"
+      },
+      {
+        "title": "Storage",
+        "options": [
+          "Portable",
+          "Local"
+        ],
+        "correct": "Portable"
+      },
+      {
+        "title": "Header",
+        "options": [
+          "Decorated",
+          "Plain"
+        ],
+        "correct": "Plain"
+      },
+      {
+        "title": "Paper",
+        "options": [
+          "Legal",
+          "Letter"
+        ],
+        "correct": "Letter"
+      },
+      {
+        "title": "Speed",
+        "options": [
+          "Fast",
+          "Slow"
+        ],
+        "correct": "Fast"
+      }
+    ]
+  },
+  {
+    "id": "v2-task-6",
+    "steps": 26,
+    "goal": "For this workspace, make Export PDF, make Header Decorated, make Background Dark, make Borders Rounded, make Orientation Landscape, make View Table, make Search Broad, make Paper Letter, make Speed Slow, make Quality Standard, make Navigation Sidebar, make Alignment Left, make Wallpaper Cloud, make Volume Low, make Cursor Beam, make Notifications Banner, make Marker Circle, make Numbers Whole, make History Forget, make Contrast Soft, make Storage Local, make Selection Multiple, make Schedule Morning, make Notes Separate, make Date Short, make Badge Count. End on SUMMARY.",
+    "pages": [
+      {
+        "title": "Borders",
+        "options": [
+          "Square",
+          "Rounded"
+        ],
+        "correct": "Rounded"
+      },
+      {
+        "title": "Notifications",
+        "options": [
+          "Banner",
+          "Silent"
+        ],
+        "correct": "Banner"
+      },
+      {
+        "title": "Date",
+        "options": [
+          "Short",
+          "Long"
+        ],
+        "correct": "Short"
+      },
+      {
+        "title": "Paper",
+        "options": [
+          "Letter",
+          "Legal"
+        ],
+        "correct": "Letter"
+      },
+      {
+        "title": "History",
+        "options": [
+          "Keep",
+          "Forget"
+        ],
+        "correct": "Forget"
+      },
+      {
+        "title": "Quality",
+        "options": [
+          "High",
+          "Standard"
+        ],
+        "correct": "Standard"
+      },
+      {
+        "title": "Badge",
+        "options": [
+          "Dot",
+          "Count"
+        ],
+        "correct": "Count"
+      },
+      {
+        "title": "Volume",
+        "options": [
+          "Medium",
+          "Low"
+        ],
+        "correct": "Low"
+      },
+      {
+        "title": "Selection",
+        "options": [
+          "Single",
+          "Multiple"
+        ],
+        "correct": "Multiple"
+      },
+      {
+        "title": "Export",
+        "options": [
+          "Text",
+          "PDF"
+        ],
+        "correct": "PDF"
+      },
+      {
+        "title": "Schedule",
+        "options": [
+          "Morning",
+          "Evening"
+        ],
+        "correct": "Morning"
+      },
+      {
+        "title": "Search",
+        "options": [
+          "Exact",
+          "Broad"
+        ],
+        "correct": "Broad"
+      },
+      {
+        "title": "Cursor",
+        "options": [
+          "Block",
+          "Beam"
+        ],
+        "correct": "Beam"
+      },
+      {
+        "title": "Contrast",
+        "options": [
+          "Strong",
+          "Soft"
+        ],
+        "correct": "Soft"
+      },
+      {
+        "title": "Storage",
+        "options": [
+          "Portable",
+          "Local"
+        ],
+        "correct": "Local"
+      },
+      {
+        "title": "Wallpaper",
+        "options": [
+          "Stone",
+          "Cloud"
+        ],
+        "correct": "Cloud"
+      },
+      {
+        "title": "Notes",
+        "options": [
+          "Separate",
+          "Inline"
+        ],
+        "correct": "Separate"
+      },
+      {
+        "title": "Speed",
+        "options": [
+          "Slow",
+          "Fast"
+        ],
+        "correct": "Slow"
+      },
+      {
+        "title": "Background",
+        "options": [
+          "Light",
+          "Dark"
+        ],
+        "correct": "Dark"
+      },
+      {
+        "title": "Numbers",
+        "options": [
+          "Decimal",
+          "Whole"
+        ],
+        "correct": "Whole"
+      },
+      {
+        "title": "Orientation",
+        "options": [
+          "Landscape",
+          "Portrait"
+        ],
+        "correct": "Landscape"
+      },
+      {
+        "title": "Alignment",
+        "options": [
+          "Left",
+          "Center"
+        ],
+        "correct": "Left"
+      },
+      {
+        "title": "Marker",
+        "options": [
+          "Circle",
+          "Triangle"
+        ],
+        "correct": "Circle"
+      },
+      {
+        "title": "View",
+        "options": [
+          "Table",
+          "Cards"
+        ],
+        "correct": "Table"
+      },
+      {
+        "title": "Header",
+        "options": [
+          "Decorated",
+          "Plain"
+        ],
+        "correct": "Decorated"
+      },
+      {
+        "title": "Navigation",
+        "options": [
+          "Sidebar",
+          "Tabs"
+        ],
+        "correct": "Sidebar"
+      }
+    ]
+  }
+]

@@ -1,0 +1,46 @@
+{
+  "reader":{
+    "title":"Reader","summary":"Sample","lang":"eng","mirror":false,
+    "menu":{
+      "Audio":{"Sleep timer":{"fields":{"Delay":["Never","Ten minutes"]}},"Voice options":{"fields":{"Narrator":["Warm","Neutral","Lively"],"Reading speed":["Slow","Normal","Fast"]}}},
+      "Appearance":{"Page layout":{"fields":{"Margin size":["Narrow","Wide","Normal"],"Paper color":["White","Tan","Cream"]}},"Toolbar":{"fields":{"Buttons":["Large","Small"]}}},
+      "Library":{"fields":{"Shelf":["Favorites","Recent"]}}
+    }
+  },
+  "studio":{
+    "title":"Studio","summary":"Preview","lang":"eng","mirror":true,
+    "menu":{
+      "Writing":{"fields":{"Spacing":["Loose","Tight"]}},
+      "Music":{"Tone controls":{"fields":{"Bass":["Light","Deep"],"Treble":["Bright","Soft"]}},"Playlist":{"fields":{"Shuffle":["Random","Fixed"]}}},
+      "Photography":{"Print options":{"fields":{"Paper":["Glossy","Matte"]}},"Camera controls":{"Playback":{"fields":{"Slideshow":["Loop","Once"]}},"Capture":{"fields":{"Focus":["Auto","Manual"],"Exposure":["Low","Medium","High"],"Shutter speed":["Slow","Fast"]}}}}
+    }
+  },
+  "travel":{
+    "title":"Travel","summary":"Overview","lang":"eng","mirror":true,
+    "menu":{
+      "Weather":{"fields":{"Forecast":["Weekly","Daily"]}},
+      "Directions":{"Street view":{"fields":{"Map style":["Dark","Light"]}},"Road choices":{"fields":{"Route type":["Scenic","Direct","Fastest"],"Tolls":["Include","Avoid"]}}},
+      "Vehicle":{"Cabin comfort":{"fields":{"Fan speed":["Medium","Low","High"],"Seat heating":["High","Low"]}},"Mirrors":{"fields":{"Tilt":["Standard","Reverse"]}}}
+    }
+  },
+  "garden":{
+    "title":"Home","summary":"Summary","lang":"eng","mirror":false,
+    "menu":{
+      "Lighting":{"Schedule":{"fields":{"Timing":["Evening","Morning"]}},"Color controls":{"fields":{"Lamp hue":["Gold","Blue","Green"],"Brightness":["High","Low","Medium"]}}},
+      "Garden":{"Lawn care":{"fields":{"Watering":["Daily","Weekly"],"Sprinkler mode":["Mist","Stream"]}},"Plants":{"fields":{"Season":["Summer","Spring"]}}},
+      "Climate":{"fields":{"Thermostat":["Auto","Manual"]}}
+    }
+  },
+  "chinese":{
+    "title":"出行助手","summary":"行程报告","lang":"chi_sim","mirror":false,
+    "menu":{
+      "天气":{"fields":{"预报":["本周","下周"]}},
+      "交通出行":{"路线规划":{"fields":{"导航偏好":["高速优先","距离优先"],"播报音量":["较低","中等","最大"]}},"外观":{"fields":{"配色":["白天","夜间"]}}},
+      "音乐":{"fields":{"音效":["柔和","标准"]}}
+    }
+  },
+  "duplicates":{
+    "title":"Reader","summary":"Sample","lang":"eng","mirror":true,
+    "menu":{"fields":{"Narrator":["Warm","Neutral","Warm"],"Reading speed":["Slow","Normal","Fast"]}}
+  }
+}

@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<title>Vehicle marketplace test fixture</title>
+<style>
+body{font:34px Arial,"Noto Sans CJK SC",sans-serif;background:#f4f6fb;color:#101629;margin:0}
+header{background:#1c3058;color:#fff;padding:36px 48px;font-size:30px}
+main{margin:60px 40px} h1,h2{font-size:43px;margin:30px 10px 44px;font-weight:normal}
+button,p{display:block;text-align:left;width:100%;margin:24px 0;border:2px solid #dce5f1;border-radius:16px;background:#fff;padding:27px 32px;color:#101629;font:inherit;box-sizing:border-box}
+button:active{background:#cadcfb}input{display:none}
+</style><header></header><main></main>
+<script>
+const s=new URLSearchParams(location.search), cn=s.get('lang')==='chi_sim', layout=s.get('layout'), fault=s.get('fault')
+const saved=()=>JSON.parse(localStorage.getItem("preferences")||'null')
+document.querySelector('header').textContent=cn?'汽车市场':'Car Market'
+const main=document.querySelector('main'), settings=cn?{'能源':['混动','纯电','汽油'],'排序':['里程','价格','年份']}:{Fuel:['Hybrid','Electric','Petrol'],Sort:['Mileage','Price','Year']}
+let filters=Object.keys(settings), pending={}, trail=[], writes=0
+if(layout==='shuffle'){filters.reverse();Object.values(settings).forEach(a=>a.push(a.shift()))}
+if(layout==='duplicate')settings.Fuel[2]='Electric'
+if(layout==='colors'){filters=['车身颜色'];settings['车身颜色']=['白色','黑色','红色']}
+function add(tag,txt,cb){
+ const item=document.createElement(tag);item.textContent=txt
+ if(cb)item.onclick=()=>{trail.push(txt);cb()}
+ main.append(item)
+}
+function summary(data){
+ main.replaceChildren()
+ add('h1',cn?'结果':'Results')
+ for(const [key,value] of Object.entries(data))add('p',key+': '+value)
+}
+function commit(){
+ const data={...pending}
+ if(fault==='wrong-visible')data.Sort='Year'
+ if(fault!=='dropped-write'){localStorage.setItem('preferences',JSON.stringify(data));writes++}
+ summary(data)
+}
+function present(){
+ main.replaceChildren()
+ const open=filters.filter(k=>pending[k]===undefined)
+ if(!open.length)return commit()
+ for(const key of open.slice(0,layout==='grid'?2:1)){
+  add('h2',key)
+  for(const choice of settings[key])add('button',choice,()=>{pending[key]=choice;present()})
+ }
+}
+function landing(){
+ add('h1',cn?'精选车辆':'Browse cars')
+ add('button',cn?'筛选':'Filters',present)
+ add('button',cn?'收藏':'Favorites',()=>{main.replaceChildren();add('h1',cn?'暂无收藏':'No saved cars')})
+}
+if(saved())summary(saved());else if(layout==='entry')landing();else present()
+</script></html>

@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Roadbook</title>
+<style>
+body{background:#fbfcfd;color:#162b39;margin:100px 45px;font:33px Arial,"Noto Sans CJK SC",sans-serif}
+h1{font-size:44px;font-weight:normal;margin:55px 0 64px}
+button,p{display:block;font:inherit;border:0;border-bottom:2px solid #dde3ed;color:inherit;background:#fff;margin:16px 0;text-align:left;width:100%;padding:28px 16px;box-sizing:border-box}
+header{color:#28526d;font:28px Arial,sans-serif}
+</style><header>Roadbook</header><main></main>
+<script>
+const variant=new URLSearchParams(location.search).get('variant'),[last,groups]=LAYOUTS[variant],main=document.querySelector('main')
+let trail=[],writes=0,form={};const saved=()=>JSON.parse(localStorage.getItem('current')||'null')
+function add(tag,txt,cb){
+ const item=document.createElement(tag);item.textContent=txt
+ if(cb)item.onclick=()=>{trail.push(txt);cb()}
+ main.append(item)
+}
+function show(data){
+ main.replaceChildren();add('h1',last)
+ for(const [key,value] of Object.entries(data))add('p',key+': '+value)
+}
+function next(){
+ main.replaceChildren()
+ const field=Object.keys(groups).find(k=>form[k]===undefined)
+ if(field===undefined){localStorage.setItem('current',JSON.stringify(form));writes++;show(form);return}
+ add('h1',field)
+ for(const choice of groups[field])add('button',choice,()=>{form[field]=choice;next()})
+}
+if(saved())show(saved());else next()
+</script>

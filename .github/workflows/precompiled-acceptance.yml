@@ -1,0 +1,125 @@
+name: DeepSeek precompiled plan on real simulators
+on:
+  workflow_dispatch:
+  push:
+    branches: [autonomous-agent-prototype]
+    paths: ['tests/long/deepseek-v2/**', '.github/workflows/precompiled-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  tasks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, case: 2}
+          - {os: ubuntu-24.04, case: 3}
+          - {os: ubuntu-24.04, case: 4}
+          - {os: ubuntu-24.04, case: 5}
+          - {os: macos-15, case: 2}
+          - {os: macos-15, case: 5}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: runner.os == 'macOS'
+        with:
+          node-version: 22
+      - name: Prepare Android KVM
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr unzip openjdk-17-jdk-headless
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/pocket-android-sdk" ANDROID_HOME="$RUNNER_TEMP/pocket-android-sdk"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/pocket-avd" ANDROID_USER_HOME="$RUNNER_TEMP/pocket-android-user"
+          printf 'ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\nANDROID_AVD_HOME=%s\nANDROID_USER_HOME=%s\n' \
+            "$ANDROID_SDK_ROOT" "$ANDROID_HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_USER_HOME"
+          bash tools/bootstrap_ci_android.sh
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+      - name: Prepare iOS Appium
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          for tool in ffmpeg tesseract; do command -v "$tool" >/dev/null || brew install "$tool"; done
+          npm install --prefix "$RUNNER_TEMP/test-appium" appium@3.2.0
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" driver install xcuitest@10.43.1
+      - name: Android execute goal contract with live OCR
+        if: runner.os == 'Linux'
+        env:
+          CASE_INDEX: ${{ matrix.case }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'adb -s emulator-5554 emu kill || true' EXIT
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+          bash tests/android/build.sh "$RUNNER_TEMP/pocket-fixture"
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
+            -gpu swiftshader -port 5554 > "$RUNNER_TEMP/pocket-emulator.log" 2>&1 &
+          timeout 120 adb -s emulator-5554 wait-for-device
+          timeout 120 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+          adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
+          python3 tools/long_task_acceptance.py --serial emulator-5554 --case-index "$CASE_INDEX" --suite v2 --contracts-dir tests/long/deepseek-v2
+      - name: iOS execute goal contract with live OCR
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          CASE_INDEX: ${{ matrix.case }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/PocketDiveFixture.app"
+          mkdir -p "$fixture"
+          cp tests/ios/Info.plist "$fixture/"
+          xcrun --sdk iphonesimulator swiftc -parse-as-library \
+            -target "$(uname -m)-apple-ios17.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            tests/ios/LongTask.swift -o "$fixture/PocketDiveFixture"
+          codesign --force --sign - "$fixture"
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          data=json.load(sys.stdin)["devices"]
+          for runtime in sorted(data,key=lambda key:tuple(int(v) for v in key.split("iOS-")[-1].split("-")) if "iOS-" in key else (),reverse=True):
+              for d in data[runtime]:
+                  if "iOS-" in runtime and d["name"].startswith("iPhone") and d.get("isAvailable"):
+                      print(d["udid"])
+                      sys.exit()
+          sys.exit("No preinstalled iPhone simulator")
+          ')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time "9:41"
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/test-appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 > "$RUNNER_TEMP/ios-appium.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; xcrun simctl shutdown "$udid" || true' EXIT
+          for _ in {1..40}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:4723/status >/dev/null 2>&1; then break; fi
+            kill -0 "$server"; sleep 1
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
+          python3 tools/long_task_acceptance.py --simulator "$udid" --fixture "$fixture" --case-index "$CASE_INDEX" --suite v2 --contracts-dir tests/long/deepseek-v2
+      - name: Failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          for f in "$RUNNER_TEMP/pocket-emulator.log" "$RUNNER_TEMP/ios-appium.log"; do
+            if [[ -f "$f" ]]; then tail -50 "$f"; fi
+          done
