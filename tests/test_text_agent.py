@@ -544,3 +544,128 @@ class IOSFocusTest(unittest.TestCase):
         self.io.click(self.on,a,"title")
         self.assertEqual(self.device.screenshot.call_count,6)
         self.assertEqual(len(self.clicks),1)
+
+    def _execute_ios_save(self,timeouts):
+        """Use the iOS dispatch path, losing only post-save video reads."""
+        from unittest.mock import Mock
+        form=self.off
+        evidence=[]
+        labels=[("title",*A.center()),("note",*C.center()),("save",*SAVE.center())]
+        def request(path,body=None,**kwargs):
+            nonlocal form
+            if path=="/window/rect": return self.rect
+            if path=="/elements": return [self.element]
+            if path=="/element/bound-id/attribute/hittable": return True
+            if path=="/element/bound-id/click":
+                form=self.on
+            elif path=="/element/bound-id/value":
+                note=replace(form.fields["note"],value=body["text"])
+                form=replace(form,fields=dict(form.fields,note=note))
+            else:
+                self.assertEqual(path,"/actions")
+                form=replace(form,writes=form.writes+1)
+        def native():
+            if form.writes: evidence.append("native")
+            return form
+        def pair():
+            nonlocal timeouts
+            if form.writes:
+                if timeouts:
+                    timeouts-=1
+                    evidence.append("timeout")
+                    raise TimeoutError("secret transport details")
+                evidence.append("pair")
+            return self.frame,self.frame
+        self.device.request.side_effect=request
+        self.io.native.side_effect=native
+        self.io.pair=Mock(side_effect=pair)
+        with patch("text_agent.labels",return_value=labels):
+            result=execute_text('type "Literal7" into Note; save',self.io,10,True)
+        routes=[c.args[0] for c in self.device.request.call_args_list]
+        self.assertEqual(routes.count("/element/bound-id/click"),1)
+        self.assertEqual(routes.count("/element/bound-id/value"),1)
+        self.assertEqual(routes.count("/actions"),1)
+        self.assertEqual(result["save_attempts"],1)
+        self.assertEqual(result["save_dispatches"],1)
+        self.assertNotIn("Literal7",json.dumps(result))
+        self.assertNotIn("secret transport details",json.dumps(result))
+        return result,evidence
+
+    def test_ios_save_three_timeouts_require_new_receipt_and_fresh_pair(self):
+        result,evidence=self._execute_ios_save(3)
+        self.assertTrue(result["completed"],result)
+        self.assertEqual(evidence,["native"]+["timeout"]*3+["native","pair","native"])
+        diagnostics=result["read_diagnostics"]
+        self.assertEqual(diagnostics["read-timeout"],3)
+        self.assertEqual(diagnostics["ios-save-recheck"],1)
+        self.assertEqual(diagnostics["ios-save-confirmed"],1)
+
+    def test_ios_save_two_exhausted_rounds_never_replay_or_pass(self):
+        result,evidence=self._execute_ios_save(6)
+        self.assertFalse(result["completed"])
+        self.assertEqual(result["phase"],"save-confirm")
+        self.assertEqual(result["reason"],"read-observation-exhausted")
+        self.assertEqual(evidence,(["native"]+["timeout"]*3)*2)
+        self.assertEqual(result["read_diagnostics"]["ios-save-recheck"],1)
+        self.assertNotIn("ios-save-confirmed",result["read_diagnostics"])
+
+    def test_ios_save_invalid_receipt_or_changed_readback_is_final(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        changed=replace(saved.fields["title"],value="unexpected")
+        for invalid in (replace(saved,nonce="b"*32),replace(saved,writes=0),replace(saved,writes=2),
+                        replace(saved,fields=dict(saved.fields,title=changed)),replace(saved,focus="none")):
+            for before_pair in (False,True):
+                if before_pair and invalid.focus!=saved.focus: continue
+                with self.subTest(invalid=invalid,before_pair=before_pair):
+                    self.io.native.side_effect=[invalid] if before_pair else [saved,invalid]
+                    self.io.pair=Mock(return_value=(self.frame,self.frame))
+                    with self.assertRaisesRegex(TextStop,"save-not-confirmed"):
+                        self.io.confirm_ios_save(NONCE,saved.values())
+                    self.assertEqual(self.io.pair.call_count,0 if before_pair else 1)
+                    self.assertNotIn("ios-save-recheck",self.io.diagnostics)
+                    self.assertNotIn("ios-save-confirmed",self.io.diagnostics)
+
+    def test_ios_save_requires_corroboration_and_respects_original_deadline(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        self.io.native.return_value=saved
+        self.io.pair=Mock(side_effect=TextStop("fresh-form-not-corroborated"))
+        with self.assertRaisesRegex(TextStop,"fresh-form-not-corroborated"):
+            self.io.confirm_ios_save(NONCE,saved.values())
+        self.io.pair.assert_called_once_with()
+        def late_readback():
+            self.io.end=0
+            return saved
+        self.io.pair=Mock(return_value=(self.frame,self.frame))
+        self.io.native.side_effect=lambda: late_readback() if self.io.pair.called else saved
+        with self.assertRaisesRegex(TextStop,"text-deadline"):
+            self.io.confirm_ios_save(NONCE,saved.values())
+        self.assertNotIn("ios-save-recheck",self.io.diagnostics)
+        self.assertNotIn("ios-save-confirmed",self.io.diagnostics)
+
+    def test_ios_save_exhausted_second_native_read_discards_first_pair(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        self.io.native.side_effect=[saved,TextStop("read-observation-exhausted"),saved,saved]
+        self.io.pair=Mock(return_value=(self.frame,self.frame))
+        self.assertEqual(self.io.confirm_ios_save(NONCE,saved.values()),saved)
+        self.assertEqual(self.io.native.call_count,4)
+        self.assertEqual(self.io.pair.call_count,2)
+        self.assertEqual(self.io.diagnostics["ios-save-recheck"],1)
+        self.assertEqual(self.io.diagnostics["ios-save-confirmed"],1)
+
+    def test_ios_save_timeout_at_deadline_cannot_start_another_round(self):
+        from unittest.mock import Mock
+        saved=replace(self.on,writes=1)
+        self.io.native.return_value=saved
+        def timeout():
+            if self.io.pair.call_count==3: self.io.end=0
+            raise TimeoutError()
+        self.io.pair=Mock(side_effect=timeout)
+        with self.assertRaisesRegex(TextStop,"text-deadline"):
+            self.io.confirm_ios_save(NONCE,saved.values())
+        self.assertEqual(self.io.pair.call_count,3)
+        self.io.native.assert_called_once_with()
+        self.assertNotIn("ios-save-recheck",self.io.diagnostics)
+        self.assertNotIn("ios-save-confirmed",self.io.diagnostics)
