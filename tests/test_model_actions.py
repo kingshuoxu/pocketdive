@@ -212,3 +212,22 @@ class ActionTest(TestCase):
             p.actions.corroborate(p,labels,labels,hit,good,good)
             with self.assertRaises(SafeStop):
                 p.actions.corroborate(p,labels,labels,hit,good,bad)
+
+    def test_local_choice_timeout_respects_remaining_task_budget(self):
+        p=self.planner()
+        p.opener=MagicMock()
+        p.opener.open.side_effect=TimeoutError("no response")
+        with patch("autonomous.time.monotonic",return_value=50):
+            for deadline,expected in ((400,120),(68,18)):
+                p.actions.deadline=deadline
+                with self.assertRaises(TimeoutError):
+                    p.decision(GOAL,screen("theme","light","dark"),[],None)
+                self.assertEqual(p.opener.open.call_args.kwargs["timeout"],expected)
+            p.actions.deadline=49
+            with self.assertRaisesRegex(SafeStop,"deadline"):
+                p.decision(GOAL,screen("theme","light","dark"),[],None)
+        self.assertEqual(p.calls,2)
+        self.assertEqual(p.opener.open.call_count,2)
+        with self.assertRaises(TimeoutError):
+            p.propose_contract(GOAL)
+        self.assertEqual(p.opener.open.call_args.kwargs["timeout"],45)

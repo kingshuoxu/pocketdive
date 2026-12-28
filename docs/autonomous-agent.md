@@ -57,6 +57,10 @@ independent storage check, see [verified goals](verified-goals.md).
 Use `--verify-persistence` with a trusted test harness when the acceptance
 criterion includes durable values.
 
+For per-tap local model decisions, the bounded return path and the separate
+browser and native suites, see [model-selected actions](model-actions.md).
+The exact-match fast path below describes the default mode.
+
 ## Goal-contract revision
 
 The first local-model holdout exposed premature completion and ineffective

@@ -88,6 +88,7 @@ def _single_panel(planner, items, frame):
 class ActionPlan:
     def __init__(self, stop):
         self.stop = stop
+        self.deadline = None
         self.steps = []
         self.visited = set()
         self.parent = None

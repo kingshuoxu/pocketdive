@@ -268,6 +268,15 @@ class LocalPlanner:
     def _call(self,policy,state,frame=None,output=96,*,choices=None):
         if self.calls>=self.max_calls:
             raise SafeStop("planner call budget exhausted")
+        timeout = 45
+        if self.actions and choices is not None:
+            # A local CPU planner can share the machine with a simulator.
+            # Never grant a fresh task budget on a second opinion.
+            timeout = 120
+            if self.actions.deadline is not None:
+                timeout = min(timeout, self.actions.deadline - time.monotonic())
+                if timeout <= 0:
+                    raise SafeStop("task deadline reached before inference")
         size=len(state.encode())+len(policy.encode())
         if size>24000:
             raise SafeStop("planner input exceeds bound")
@@ -304,7 +313,7 @@ class LocalPlanner:
         if self.provider=="deepseek":
             payload["thinking"]={"type":"disabled"}
         req=request.Request(self.url,json.dumps(payload).encode(),headers)
-        with self.opener.open(req,timeout=45) as response:
+        with self.opener.open(req,timeout=timeout) as response:
             body=response.read(1_000_001)
         if len(body)>1_000_000:
             raise SafeStop("planner response exceeds bound")
@@ -785,6 +794,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     if hasattr(planner,"prepare"):
         planner.prepare(goal)
     actions = planner.actions if isinstance(planner, LocalPlanner) else None
+    if actions:
+        actions.deadline = end
     history=[]
     stale=0
     applied=0

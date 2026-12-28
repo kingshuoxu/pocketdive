@@ -66,7 +66,20 @@ class ModelActionsTest(unittest.TestCase):
                     self.assertIn("--ios-session" if ios else "--serial",command)
                     self.assertEqual(command[command.index("--planner-model")+1],"local-qwen")
                     self.assertEqual(command[command.index("--capture")+1],"video")
+                    self.assertEqual(command[command.index("--seconds")+1],"360" if ios else "180")
+                    self.assertEqual(call.kwargs["timeout"],400 if ios else 220)
+                    if ios:
+                        self.assertEqual(call.kwargs["env"]["OMP_THREAD_LIMIT"],"1")
                     self.assertFalse(set(command).intersection(nonces+["--transition-only","--require-model-plan"]))
+
+    def test_ios_model_timeout_is_a_failure_without_replay(self):
+        refusal=cli(CASES[1])
+        refusal.stdout=json.dumps({"plan_source":"model-actions","model_calls":1,"vision_calls":0,
+                                   "model_steps":0,"model_trace":[],"reason":"timed out","completed":False})
+        ok,launches,calls=self.run_cases(ios=True,outputs=[cli(CASES[0]),refusal])
+        self.assertFalse(ok)
+        self.assertEqual(len(calls),2)
+        self.assertEqual([c.args[3] for c in launches],["start","reopen"]*2)
 
     def test_each_outcome_requires_model_calls_trace_and_strict_readback(self):
         for c in CASES:

@@ -35,17 +35,21 @@ def run(args, case, sid=None, transition_only=True, allow_scroll=False, *, model
     else:
         planner=["--planner-model","deepseek-flash" if args.provider=="deepseek" else "local-qwen",
                  "--provider",args.provider,"--max-model-calls",str(MODEL_CALL_LIMIT) if model_actions else "35"]
+    # The two-action iOS case shares a macOS runner with CPU inference and
+    # XCUITest. Allow time for both requests without replaying either one.
+    seconds=(180 if args.serial else 360) if model_actions else 780
     command=[sys.executable,"autonomous.py",*common,*planner,
         "--goal",case["goal"],"--max-steps","4" if model_actions else "30",
-        "--seconds","180" if model_actions else "780","--authorize-sandbox"]
+        "--seconds",str(seconds),"--authorize-sandbox"]
     if model_actions: command.extend(["--model-actions","--capture","video"])
     if transition_only: command.append("--transition-only")
     if allow_scroll: command.append("--allow-scroll")
     if args.provider=="deepseek": command.append("--require-model-plan")
     started=time.monotonic()
     environment=dict(os.environ)
+    if model_actions and not args.serial: environment["OMP_THREAD_LIMIT"]="1"
     if args.provider=="deepseek": environment["POCKETDIVE_DEEPSEEK_KEY"]=args.key
-    result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=220 if model_actions else 820,env=environment)
+    result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=seconds+40,env=environment)
     print(result.stdout,flush=True)
     if result.stderr: print(result.stderr[-4000:],flush=True)
     try:
