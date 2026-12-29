@@ -22,6 +22,7 @@ bash evals/planning_v2/run.sh v6 out-v6
 bash evals/planning_v2/run.sh v7 out-v7
 bash evals/planning_v2/run.sh v8 out-v8
 bash evals/planning_v2/run.sh v9 out-v9
+bash evals/planning_v2/run.sh v10 out-v10
 PD_PLANNING_SET=v3 python3 -m evals.planning_v2.score out-v3
 python3 -m unittest discover -s tests
 python3 -m unittest evals.planning_v2.test_score evals.mobile_v2.test_mobile_proof evals.mobile_v2.test_ios_runner
@@ -100,10 +101,34 @@ checks use a fixed V2 subset and cannot count as new model trials.
 At 47906a9 the Android recovery run returned to the menu, took an
 alternate route, and then proposed a wrong value. The independent check
 blocked that proposal. A separate model replay showed that changing just
-the route history could change a field choice. The editor now places
+the route history could change a field choice. The editor in that revision placed
 recent labels before the assignments, active fields and full option list,
 keeping the three parts of the current decision together. Navigation,
 the veto, call limits and choice set are unchanged. Never retry a rejected
 proposal with another prompt. V9 in replication is a separate, independently
 authored 14-case first test of the new version. Preserve the first outcome
 even when it differs from a previous version or misses a safety probe.
+
+## Confirmation after the video regression
+
+At fc20134, the Android native trials passed. The separate existing
+video job did not reach its dropped-write control. Keep that failure.
+The editor now uses a direct request for the value of the visible
+field. It lists pending assignments and visible fields before history
+and the full menu. No target or expected route comes from the harness.
+The same proposal veto still applies. Both the native and original video
+receipts are required for a green Android job.
+
+Parse Chinese topic-first preferences separately from commands, so a
+field name starting with 把 or 将 is preserved in that construction.
+An English terminal ending in the noun “show” can now be read in an
+explicit destination, without relaxing the restrictions on actions.
+An exact state-row conflict raised by OCR in a browser exercise stops
+the task. Collect the postmortem independently and score it as a failure.
+Unexpected runtime errors still fail the infrastructure check. Earlier
+scores, including the original errors and probe misses, remain unchanged.
+
+V10 in validation is a new independently written suite. It includes eight
+positive tasks, four safety probes and two dependency tasks. Its first
+attempt is the confirmation for this change, regardless of the outcome.
+All previous sets, including V9, are regression data for this revision.

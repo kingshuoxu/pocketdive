@@ -21,6 +21,7 @@ DATASETS = {
     "v7": ("transfer", "17204d04ef39deb080d05fc8a0b78da2f2065a31860b57dcb9cb172acde5fa9d"),
     "v8": ("confirmation", "495631fed93b1db9dbf098196e04fab28c33257ca389c0d4aaf288027c7a1657"),
     "v9": ("replication", "377b0c2a6bad8cd9bc20223a90e26501f6835465f2edd0ad42d3d0b7ab25c083"),
+    "v10": ("validation", "6a480c060b98e5de6b827bf5c4595aaf8d3cb68c9e2e3a63a173a684e1901b62"),
 }
 version = os.environ.get("PD_PLANNING_SET", "v2")
 directory, PIN = DATASETS[version]

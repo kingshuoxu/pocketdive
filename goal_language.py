@@ -42,12 +42,16 @@ _POLITE_ASSIGNMENT = re.compile(
 )
 _WORDS = r"[\w-]+(?: [\w-]+){0,5}"
 _HAN = r"[\u3400-\u9fff]{1,120}"
+_ZH_PREFERENCE = re.compile(
+    rf"({_HAN}?)(?:我想用|我想选)({_HAN}?)(?:就行了?|就好了?)?"
+)
 _ZH_ASSIGNMENT = re.compile(
-    rf"(?:请|麻烦)?(?:把|将)?({_HAN}?)(?:调到|调为|改成|改为|换成|切换到|设置为|设为|我想用|我想选|选择|选)"
+    rf"(?:请|麻烦)?(?:把|将)?({_HAN}?)(?:调到|调为|改成|改为|换成|切换到|设置为|设为|选择|选)"
     rf"({_HAN}?)(?:就行了?|就好了?)?"
 )
 _ZH_PARALLEL_USE = re.compile(r"([\u3400-\u9fff]{2,120}?)用([\u3400-\u9fff]{1,120})")
 _ZH_TITLE = re.compile(r"选(?!择|中|取|好|完|出|为|定)[\u3400-\u9fff]{1,8}[表单册页栏板]")
+_EN_TITLE = re.compile(r"(?:[a-z]+ ){0,4}show")
 
 
 def unsafe_navigation(label):
@@ -121,7 +125,15 @@ def _spoken(body):
     sentence = terminal is not None and ";" not in body
     pairs = []
     for part in parts:
-        match = _ZH_ASSIGNMENT.fullmatch(part)
+        # In “X 我想选 Y”, 我 is the grammatical subject and all of X
+        # names the setting. Only an imperative has an optional 把/将
+        # marker. Do not reinterpret a malformed preference as a bare 选.
+        if "我想" in part:
+            match = _ZH_PREFERENCE.fullmatch(part)
+            if not match:
+                return None
+        else:
+            match = _ZH_ASSIGNMENT.fullmatch(part)
         # A bare 用 is also part of many nouns and verbs. Only permit it as
         # a parallel clause after an explicit Chinese setting preference.
         if (not match and sentence and pairs and part.count("用") == 1
@@ -202,6 +214,11 @@ def compile_goal(goal, explicit, stop, *, profile=None):
     title = terminal or ""
     if criteria and _ZH_TITLE.fullmatch(title) and not unsafe_navigation(title):
         title = title[1:]
+    # In a read-only destination, "show" can be a final noun (e.g. "Art
+    # show"). It cannot take an object or hide an operator in the prefix.
+    # Keep the full literal terminal for the independent state check.
+    elif criteria and _EN_TITLE.fullmatch(title) and not unsafe_navigation(title):
+        title = title.removesuffix("show")
     if any(_UNCONSUMED.search(slot) for slot in (*criteria, *criteria.values(), title)):
         raise stop("unconsumed instructions in a label")
     return criteria, terminal

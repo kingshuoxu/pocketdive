@@ -2,8 +2,8 @@
 import json
 import time
 
-from autonomous import NativeSource, SafeStop, run_goal
-from evals.planning_v1.browser import BrowserScreen, ORIGIN, Observed
+from autonomous import NativeSource, run_goal
+from evals.planning_v1.browser import BrowserScreen, ORIGIN, Observed, stopped_controller
 from evals.planning_v1.suite import frozen
 
 BOARD = """
@@ -79,7 +79,7 @@ def run_board(browser, c, trial, *, rules=False):
                               authorize=True, require_final_values=True, read_persisted=reopen,
                               emit=lambda line: messages.append(json.loads(line)))
         except RuntimeError as exc:
-            result = dict(completed=False, reason=str(exc))
+            result = stopped_controller(exc)
         if not proof:
             reopen(None)
         proposed = [m for m in messages if "proposal" in m]

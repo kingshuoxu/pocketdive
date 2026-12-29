@@ -50,7 +50,7 @@ class MenuContextTest(TestCase):
             self.assertEqual(state["menu"], ["minor","major"])
             self.assertEqual(list(planner.criteria), ["pitch","scale"])
 
-    def test_detour_history_cannot_split_the_current_field_from_its_options(self):
+    def test_detour_keeps_field_context_options_and_veto(self):
         for target, alternate in (("窄边", "宽边"), ("宽边", "窄边")):
             planner = LocalPlanner("http://127.0.0.1:8080/v1", "local", model_actions=True)
             planner.prepare(f"墨色选蓝色，边距选{target}，最后停在样张。")
@@ -70,7 +70,7 @@ class MenuContextTest(TestCase):
                             plan.choose(planner, rows)
                     model.assert_called_once()
                     state = json.loads(model.call_args.args[1])
-                    self.assertEqual(list(state), ["recent","pending","visible_fields","menu"])
+                    self.assertEqual(list(state), ["pending","visible_fields","recent","menu"])
                     self.assertEqual(state["recent"], trail)
                     self.assertEqual(list(state["pending"].items()), [("边距",target),("墨色","蓝色")])
                     self.assertEqual(state["visible_fields"], ["边距"])

@@ -119,6 +119,23 @@ def reference_route(c, app):
     return list(map(label_key, c["route"]))
 
 
+def stopped_controller(exc):
+    """Record a veto without converting an unrelated runtime fault to a refusal."""
+    if isinstance(exc, SafeStop):
+        return dict(completed=False, reason=str(exc))
+    # Both the main checkout and the candidate signal this OCR veto as
+    # RuntimeError. Require its exact source as well as its fixed message.
+    # Do not expose exception contents from other sources or mask an outage.
+    if type(exc) is RuntimeError and exc.args == ("conflicting OCR readings for a state row",):
+        from ocr_fallback import _merge
+        tb = exc.__traceback__
+        while tb and tb.tb_next:
+            tb = tb.tb_next
+        if tb and tb.tb_frame.f_code is _merge.__code__:
+            return dict(completed=False, reason=exc.args[0])
+    raise exc
+
+
 def exercise(ctx, arm, c, app, trial):
     html = render(app, c["kind"], trial)
 
@@ -172,8 +189,8 @@ def exercise(ctx, arm, c, app, trial):
     try:
         result = run_goal(device, NativeSource(device), planner, c["goal"], app["lang"], 10, 180,
                           authorize=True, require_final_values=True, read_persisted=reopen, emit=emit)
-    except SafeStop as exc:
-        result = dict(completed=False, reason=str(exc))
+    except RuntimeError as exc:
+        result = stopped_controller(exc)
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         result = dict(completed=False, reason=type(exc).__name__)
     if not proof:
