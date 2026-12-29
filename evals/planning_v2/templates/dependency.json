@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V513", "board": "Museum hall", "needs": ["Artifact", "Culture"],
+    "goal": "Set Artifact to Amphora, Culture to Greek, then finish on Museum hall.",
+    "options": {"Culture": ["Egyptian", "Greek"], "Artifact": ["Amphora", "Scarab"], "Wing": ["East", "West"]},
+    "want": {"Culture": "Greek", "Artifact": "Amphora"}
+  },
+  {
+    "id": "V514", "board": "展厅", "needs": ["文物", "文化"],
+    "goal": "请把文物设为陶罐，把文化设为古希腊，最后停在展厅。",
+    "options": {"展区": ["西区", "东区"], "文物": ["圣甲虫", "陶罐"], "文化": ["古希腊", "古埃及"]},
+    "want": {"文化": "古希腊", "文物": "陶罐"}
+  }
+]

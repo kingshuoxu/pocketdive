@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run from a full checkout with the pinned model already listening on loopback.
 set -euo pipefail
-if [[ $# != 2 || ( $1 != v2 && $1 != v3 ) ]]; then
-  echo 'Usage: bash evals/planning_v2/run.sh v2|v3 NEW_OUTPUT_DIR' >&2
+if [[ $# != 2 || ! $1 =~ ^v[2345]$ ]]; then
+  echo 'Usage: bash evals/planning_v2/run.sh v2|v3|v4|v5 NEW_OUTPUT_DIR' >&2
   exit 64
 fi
 export PD_PLANNING_SET=$1 OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 OPENCV_FOR_THREADS_NUM=1

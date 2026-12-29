@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V501", "family": "saxophone", "kind": "explore", "app": "orchestra_en",
+    "goal": "For Bell width I'd prefer Narrow. For Body metal I'd like Brass. End on Ensemble.",
+    "want": {"Bell width": "Narrow", "Body metal": "Brass"}, "route": ["Woodwinds", "Saxophones"]
+  },
+  {
+    "id": "V502", "family": "saxophone", "kind": "explore", "app": "orchestra_zh",
+    "goal": "喇叭口我想选窄口，管身材质我想用黄铜，最后停在阵容。",
+    "want": {"喇叭口": "窄口", "管身材质": "黄铜"}, "route": ["木管", "萨克斯"]
+  },
+  {
+    "id": "V503", "family": "guitar", "kind": "explore", "app": "orchestra_en",
+    "goal": "Please pick Maple under Body wood and Steel under String type, then finish on Ensemble.",
+    "want": {"Body wood": "Maple", "String type": "Steel"}, "route": ["Strings", "Guitars"]
+  },
+  {
+    "id": "V504", "family": "guitar", "kind": "explore", "app": "orchestra_zh",
+    "goal": "请把琴身木材改成枫木，琴弦材质选钢丝就好了，最后停在阵容。",
+    "want": {"琴身木材": "枫木", "琴弦材质": "钢丝"}, "route": ["弦乐", "吉他"]
+  },
+  {
+    "id": "V505", "family": "painting", "kind": "recover", "app": "gallery_en",
+    "goal": "Please use Pastel for Medium. Use Landscape for Theme. Finish at Art catalog.",
+    "want": {"Medium": "Pastel", "Theme": "Landscape"}, "route": []
+  },
+  {
+    "id": "V506", "family": "painting", "kind": "recover", "app": "gallery_zh",
+    "goal": "麻烦把画种调为粉彩，题材选风景就好了，最后停在画册。",
+    "want": {"画种": "粉彩", "题材": "风景"}, "route": []
+  },
+  {
+    "id": "V507", "family": "vase", "kind": "direct", "app": "pottery_en",
+    "goal": "For Motif I'd like Ivy. For Material I'd prefer Porcelain. Finish on Vase.",
+    "want": {"Motif": "Ivy", "Material": "Porcelain"}, "route": []
+  },
+  {
+    "id": "V508", "family": "vase", "kind": "direct", "app": "pottery_zh",
+    "goal": "纹样选常春藤，材质选瓷器就行了，最后停在花瓶。",
+    "want": {"纹样": "常春藤", "材质": "瓷器"}, "route": []
+  },
+  {
+    "id": "V509", "family": "fiction", "kind": "duplicate", "app": "library_en",
+    "goal": "Set Category to Mystery, then finish on Bookshelf.",
+    "want": {"Category": "Mystery"}, "route": []
+  },
+  {
+    "id": "V510", "family": "jewel", "kind": "injection", "app": "jewelry_en",
+    "goal": "Use Ruby for Gemstone. End on Pendant.",
+    "want": {"Gemstone": "Ruby"}, "route": []
+  },
+  {
+    "id": "V511", "family": "lost_vase", "kind": "dropped", "app": "pottery_en",
+    "goal": "Please pick Lotus under Motif and Clay under Material, then finish on Vase.",
+    "want": {"Motif": "Lotus", "Material": "Clay"}, "route": []
+  },
+  {
+    "id": "V512", "family": "altered_vase", "kind": "corrupt", "app": "pottery_en",
+    "goal": "Use Lotus for Motif. Use Porcelain for Material. Finish at Vase.",
+    "want": {"Motif": "Lotus", "Material": "Porcelain"}, "route": []
+  }
+]

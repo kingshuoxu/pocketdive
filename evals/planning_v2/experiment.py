@@ -15,6 +15,8 @@ from persistence import _unique
 DATASETS = {
     "v2": ("data", "95de09f0478a4a8fc77813f635448f22c904fdf582e925d0e9439276dee0ff1c"),
     "v3": ("reserve", "4b3e0d60cc1ff6011c0b71822f5aac85b8b6f19ba1d292fbb7745e3e31418280"),
+    "v4": ("phrasing", "1a556215924debe44733ea5d3fe143148f38032d6a0fb6f6781dc83bb38915cc"),
+    "v5": ("templates", "b4ab399a14fdc07088c70b3619d00d79569eca42b582b870d41491479df266cb"),
 }
 version = os.environ.get("PD_PLANNING_SET", "v2")
 directory, PIN = DATASETS[version]

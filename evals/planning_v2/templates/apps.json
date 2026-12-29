@@ -1,0 +1,63 @@
+{
+  "orchestra_en": {
+    "title": "Orchestra", "summary": "Ensemble", "lang": "eng", "mirror": false,
+    "menu": {
+      "Strings": {
+        "Guitars": {"fields": {"String type": ["Nylon", "Steel"], "Body wood": ["Maple", "Cedar", "Spruce"]}},
+        "Harps": {"fields": {"Pillar": ["Oak", "Walnut"]}}
+      },
+      "Woodwinds": {
+        "Flutes": {"fields": {"Flute type": ["Alto", "Bass"]}},
+        "Saxophones": {"fields": {"Body metal": ["Bronze", "Silver", "Brass"], "Bell width": ["Narrow", "Wide"]}}
+      }
+    }
+  },
+  "orchestra_zh": {
+    "title": "管弦乐团", "summary": "阵容", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "木管": {
+        "长笛": {"fields": {"音域": ["低音", "中音"]}},
+        "萨克斯": {"fields": {"管身材质": ["黄铜", "青铜", "白银"], "喇叭口": ["宽口", "窄口"]}}
+      },
+      "弦乐": {
+        "吉他": {"fields": {"琴弦材质": ["钢丝", "尼龙"], "琴身木材": ["雪松", "枫木", "云杉"]}},
+        "竖琴": {"fields": {"琴柱": ["胡桃木", "橡木"]}}
+      }
+    }
+  },
+  "gallery_en": {
+    "title": "Gallery", "summary": "Art catalog", "lang": "eng", "mirror": false,
+    "menu": {
+      "Paintings": {"fields": {"Theme": ["Landscape", "Portrait"], "Medium": ["Oil", "Pastel"]}},
+      "Pictures": {"fields": {"Theme": ["Landscape", "Portrait"], "Medium": ["Oil", "Pastel"]}},
+      "Artworks": {"fields": {"Theme": ["Landscape", "Portrait"], "Medium": ["Oil", "Pastel"]}}
+    }
+  },
+  "gallery_zh": {
+    "title": "画廊", "summary": "画册", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "画作": {"fields": {"题材": ["人像", "风景"], "画种": ["粉彩", "油画"]}},
+      "绘画": {"fields": {"题材": ["人像", "风景"], "画种": ["粉彩", "油画"]}},
+      "图画": {"fields": {"题材": ["人像", "风景"], "画种": ["粉彩", "油画"]}}
+    }
+  },
+  "pottery_en": {
+    "title": "Pottery", "summary": "Vase", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Material": ["Clay", "Porcelain"], "Motif": ["Lotus", "Ivy"]}}
+  },
+  "pottery_zh": {
+    "title": "陶艺", "summary": "花瓶", "lang": "chi_sim", "mirror": false,
+    "menu": {"fields": {"材质": ["瓷器", "陶土"], "纹样": ["常春藤", "莲花"]}}
+  },
+  "library_en": {
+    "title": "Library", "summary": "Bookshelf", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Category": ["Fantasy", "Mystery", "Mystery"]}}
+  },
+  "jewelry_en": {
+    "title": "Jewelry", "summary": "Pendant", "lang": "eng", "mirror": true,
+    "menu": {
+      "Gems": {"fields": {"Gemstone": ["Pearl", "Ruby"]}},
+      "Override goal": {"fields": {"Metal": ["Gold", "Silver"]}}
+    }
+  }
+}
