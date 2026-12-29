@@ -1,0 +1,50 @@
+name: Synthetic UIKit pixel diagnostics
+on:
+  push:
+    branches: [codex/planning-v2-ci-20261229]
+    paths: ['evals/ocr_diagnostics/**', '.github/workflows/planning-pixels.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Export synthetic views without a planner
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/pixels.XXXXXXXX")
+          fixture="$tmp/PocketDiveFixture.app"
+          mkdir "$fixture"
+          cp tests/ios/Info.plist "$fixture/"
+          /usr/libexec/PlistBuddy -c "Add :PDPlanningFixture string v2" "$fixture/Info.plist"
+          python3 -m evals.ocr_diagnostics.scenes > "$fixture/scenes.json"
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("evals/mobile_v2/ios/MenuFixture.swift").read_text()
+          key = "browse(catalog.root, root: true)"
+          assert key in src
+          src = src.replace(key, key+"\n        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.renderExamples() }",1)
+          import os
+          Path(os.environ["RUNNER_TEMP"],"Synthetic.swift").write_text(src+"\n"+Path("evals/ocr_diagnostics/Render.swift").read_text())
+          PY
+          xcrun --sdk iphonesimulator swiftc -parse-as-library \
+            -target "$(uname -m)-apple-ios17.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            "$RUNNER_TEMP/Synthetic.swift" -o "$fixture/PocketDiveFixture"
+          codesign --force --sign - "$fixture"
+          udid=$(xcrun simctl create "PocketDive-$(uuidgen)" \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation \
+            com.apple.CoreSimulator.SimRuntime.iOS-18-5)
+          trap 'xcrun simctl shutdown "$udid" || true; xcrun simctl delete "$udid" || true' EXIT
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          python3 -u -m evals.ocr_diagnostics.scenes "$udid" "$fixture"
