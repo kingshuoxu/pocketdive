@@ -300,6 +300,63 @@ def _merge(frame, primary, boxes, probes, norm, pairs=None, compact=()):
     return sorted(output, key=lambda t: (t["box"][1], t["box"][0]))
 
 
+def _native_short_row(frame, rgb, box, paired, read, cv2, np):
+    """Verify an otherwise undetected small row before binarizing or resizing it.
+
+    Preserve tiny strokes by running two segmentations directly on source
+    pixels. Require agreement with both clean-margin neural reads. A missing
+    or weak crop is never counted towards the four required observations.
+    """
+    from ocr_rows import read_rows
+    x, y, w, h = box
+    margins = (.2, .5)
+    full = read_rows(rgb, [box], _COMPLETE, cv2, np, padding=margins).get(0)
+    if not full:
+        return None
+    text, score = full
+    if text != paired[0]:
+        raise RuntimeError("conflicting Chinese row observations")
+    if score < 90:
+        return None
+    scores = []
+    for margin, mode in zip(margins, (13, 11)):
+        # Both clean margins and their source bounds were checked above.
+        pad = round(h * margin)
+        crop = rgb[y-pad:y+h+pad, x-pad:x+w+pad]
+        words = read(type(frame)(w+2*pad, h+2*pad, crop.tobytes()), "chi_sim", psm=mode)
+        if not words or len(words) >= 100:
+            continue
+        separate = len({tuple(t["line"]) for t in words}) != 1
+        if separate:
+            # Sparse mode can assign a separate TSV block to each glyph.
+            # Such blocks cannot propose a label. They may only check a
+            # prior whole-line read, one full-confidence glyph per cell.
+            if mode != 11 or not scores or len(words) != len(text):
+                continue
+            words = sorted(words, key=lambda t: t["box"][0])
+            pitch = w / len(text)
+            if any(len(t["text"]) != 1 or not .5*h <= th <= 1.2*h
+                   or not .5*pitch <= tw <= 1.1*pitch
+                   or abs(tx+tw/2-pad-(j+.5)*pitch) > .15*pitch
+                   or abs(ty+th/2-pad-h/2) > .23*h
+                   for j, t in enumerate(words) for tx, ty, tw, th in [t["box"]]):
+                continue
+        left = min(t["box"][0] for t in words)
+        right = max(t["box"][0]+t["box"][2] for t in words)
+        if abs(left-pad) > .2*h or abs(right-pad-w) > .2*h:
+            continue
+        confidence = min(t["confidence"] for t in words)
+        if confidence >= 80:
+            agrees = (all(t["text"] == ch for t, ch in zip(words, text, strict=True))
+                      if separate else label_key(" ".join(t["text"] for t in words)) == text)
+            if not agrees:
+                raise RuntimeError("conflicting lossless Chinese row observations")
+            scores.append(confidence)
+    if len(scores) == 2:
+        return text, min(score, paired[1], *scores)
+    return None
+
+
 def recognize_chinese(frame, primary, read, norm):
     """Optional compact-row fallback. Coordinates always refer to the original pixels."""
     try:
@@ -315,9 +372,26 @@ def recognize_chinese(frame, primary, read, norm):
         return primary
     from ocr_rows import read_rows
     pairs = read_rows(rgb, boxes, _COMPLETE, cv2, np)
+    # For small isolated labels missed entirely by page segmentation, try
+    # lossless whole-row recognition first. Bound the extra subprocesses.
+    native = set()
+    eligible = [i for i, (x, y, w, h) in enumerate(boxes)
+                if h <= 28 and i in pairs and re.fullmatch(_HAN, pairs[i][0])
+                and not any(y <= t["box"][1]+t["box"][3]/2 < y+h for t in primary)]
+    for i in eligible[:2]:
+        result = _native_short_row(frame, rgb, boxes[i], pairs[i], read, cv2, np)
+        if result:
+            if any(label.text == result[0] for label in ocr_labels(primary)):
+                raise RuntimeError("possible duplicate of a lossless OCR label")
+            pairs[i] = result
+            native.add(i)
     # Compact and sparse segmentation complement the default page analysis.
-    probes = [_probe(frame, boxes, rgb, size, psm, read, cv2, np)
-              for size, psm in ((24, 6), (32, 11))]
+    indices = [i for i in range(len(boxes)) if i not in native]
+    remaining = [boxes[i] for i in indices]
+    probes = []
+    for size, psm in ((24, 6), (32, 11)):
+        sheet = _probe(frame, remaining, rgb, size, psm, read, cv2, np) if remaining else {}
+        probes.append({indices[i]: value for i, value in sheet.items()})
     # Only recheck weak, identical proposals from both segmentations. Never
     # pool confidence scores: the single-line read must meet the same floor.
     retries = {}

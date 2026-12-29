@@ -69,7 +69,7 @@ def _predict(engine, crops, np):
             yield _decode(scores, alphabet)
 
 
-def read_rows(rgb, boxes, complete, cv2, np):
+def read_rows(rgb, boxes, complete, cv2, np, *, padding=(.10, .18, .24, .30)):
     """Require the same whole reading from two distinct margins, never sum confidences."""
     engine = _engine()
     if engine is None:
@@ -81,7 +81,7 @@ def read_rows(rgb, boxes, complete, cv2, np):
                 and np.diff(np.flatnonzero(ink.any(axis=0))).max(initial=0) < h * .65):
             observations[i] = []
     margins = {i: set() for i in observations}
-    for fraction in (.10, .18, .24, .30):
+    for fraction in padding:
         ids, crops = [], []
         for i, readings in observations.items():
             if len(readings) >= 2:

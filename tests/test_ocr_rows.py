@@ -5,7 +5,7 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from locator import label_hits
-from ocr_fallback import _COMPLETE, _merge, recognize_chinese, verify_summary_heading
+from ocr_fallback import _COMPLETE, _merge, _native_short_row, recognize_chinese, verify_summary_heading
 from ocr_rows import _decode, _engine, _predict, read_rows
 from pocket_dive import AmbiguousVisualTarget, Frame, check_lossless_target, norm
 
@@ -113,6 +113,26 @@ class LanguageGuard(TestCase):
 
 @skipUnless(np is not None, "requires optional OpenCV and NumPy")
 class RowRecognizer(TestCase):
+    def test_native_glyphs_only_confirm_a_complete_source_read(self):
+        rgb = np.full((100, 140, 3), 255, np.uint8)
+        frame = Frame(140, 100, rgb.tobytes())
+        first = dict(token("开关", 91), box=[4, 4, 40, 20])
+        left = dict(token("开", 82), box=[10, 10, 20, 20])
+        right = dict(token("关", 95), line=["2"], box=[30, 10, 20, 20])
+        def check(start, end):
+            with patch("ocr_rows.read_rows", return_value={0: ("开关", 96)}):
+                read = Mock(side_effect=[start, end])
+                result = _native_short_row(frame, rgb, (40, 40, 40, 20), ("开关", 94),
+                                           read, cv2, np)
+                self.assertEqual([c.args[0].height for c in read.call_args_list], [28, 40])
+                return result
+        self.assertEqual(check([first], [left, right]), ("开关", 82))
+        self.assertIsNone(check([], [left, right]))
+        self.assertIsNone(check([first], [left, dict(right, confidence=79)]))
+        self.assertIsNone(check([first], [left, dict(right, box=[30, 22, 20, 20])]))
+        with self.assertRaisesRegex(RuntimeError, "conflicting"):
+            check([first], [left, dict(right, text="启")])
+
     def test_padding_does_not_depend_on_unrelated_rows(self):
         session = Mock()
         session.get_inputs.return_value = [SimpleNamespace(name="pixels")]

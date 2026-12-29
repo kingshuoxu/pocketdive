@@ -94,7 +94,14 @@ jobs:
             done
             curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
           fi
-          python3 -u -m evals.mobile_v2.android_runner --serial emulator-5554 | tee android-v2.jsonl
+          planning=0
+          python3 -u -m evals.mobile_v2.android_runner --serial emulator-5554 | tee android-v2.jsonl || planning=$?
+          # Keep the existing video smoke probes separate from the new native matrix.
+          smoke=0
+          python3 -u tools/long_task_acceptance.py --serial emulator-5554 --suite v2 --shard 0 \
+            --provider local --model-actions-only | tee android-smoke.log || smoke=$?
+          echo "Native exit $planning. Video smoke exit $smoke."
+          test "$planning" = 0 && test "$smoke" = 0
       - name: Check all native receipts
         if: always()
         shell: bash
@@ -103,6 +110,8 @@ jobs:
         if: always()
         with:
           name: android-v2
-          path: android-v2.jsonl
+          path: |
+            android-v2.jsonl
+            android-smoke.log
           if-no-files-found: error
           retention-days: 7

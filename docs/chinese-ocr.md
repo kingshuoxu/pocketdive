@@ -70,3 +70,10 @@ On an English results page with confidently recognized literal state rows,
 a weak single-word heading may be confirmed by the two crop margins and
 a separate exact Tesseract read. Such a heading is marked readback-only
 and cannot pass the native gesture check.
+
+For a small Han label completely absent in the initial page segmentation,
+the short-row check runs up to two additional source-resolution crops
+per eligible row. It requires both a full-line read and a second check of
+the same pixels, matching two clean-margin neural reads. It can check at
+most two such rows per screenshot. Sparse character boxes are allowed
+only to corroborate an existing complete label under strict cell geometry.
