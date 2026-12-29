@@ -8,7 +8,7 @@ permissions:
 jobs:
   render:
     runs-on: macos-15-intel
-    timeout-minutes: 35
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -72,3 +72,48 @@ jobs:
             echo "pd-threads $threads"
             grep -E 'eval time|system_info|CPU :|total time|n_threads' "$tmp/planner-$threads.log" | tail -10 || true
           done
+      - name: Install same Tesseract as the Intel test
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        id: native
+        with:
+          environment-name: pd-tools
+          create-args: -c conda-forge tesseract=5.5.6
+          init-shell: none
+          cache-environment: false
+          cache-downloads: false
+      - name: Check raw and corroborated words on the same platform
+        env:
+          NATIVE_ROOT: ${{ steps.native.outputs.environment-path }}
+          OMP_THREAD_LIMIT: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/tessdata/configs"
+          ln -s "$NATIVE_ROOT/bin/tesseract" "$RUNNER_TEMP/bin/tesseract"
+          export PATH="$RUNNER_TEMP/bin:$PATH" TESSDATA_PREFIX="$RUNNER_TEMP/tessdata"
+          python3 -m pip install -r requirements-icon.txt onnxruntime==1.23.2
+          python3 -m pip install --no-deps rapidocr==3.10.1
+          for lang in eng chi_sim; do
+            curl -fsSL --retry 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$lang.traineddata" -o "$TESSDATA_PREFIX/$lang.traineddata"
+          done
+          (
+            cd "$TESSDATA_PREFIX"
+            echo 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  chi_sim.traineddata' | shasum -a 256 -c -
+            echo '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  eng.traineddata' | shasum -a 256 -c -
+            printf 'tessedit_create_tsv 1\n' > configs/tsv
+          )
+          python3 -u - <<'PY'
+          import os
+          from pathlib import Path
+          from pocket_dive import decode_png, ocr
+          from ocr_rows import read_rows
+          from ocr_fallback import _bands, _COMPLETE, _EN_HEADING
+          import cv2, numpy as np
+          for p in sorted(Path(os.environ["RUNNER_TEMP"]).glob("V2??-?.png")):
+              f = decode_png(p.read_bytes(), in_process=True)
+              lang = "chi_sim" if p.stem.startswith("V202") else "eng"
+              rgb = np.frombuffer(f.rgb, np.uint8).reshape(f.height, f.width, 3)
+              boxes = _bands(rgb, np)
+              print("pd-words", p.stem, boxes, read_rows(rgb, boxes, _COMPLETE if lang == "chi_sim" else _EN_HEADING, cv2, np))
+              for mode in (3, None):
+                  print("pd-words", p.stem, mode, [(r["text"],r["confidence"],r["box"]) for r in ocr(f,lang,psm=mode)])
+          PY

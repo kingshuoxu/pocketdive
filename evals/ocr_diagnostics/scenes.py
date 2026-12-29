@@ -12,7 +12,7 @@ from evals.mobile_v2.ios_runner import catalog, load_cases, DATA, BUNDLE
 
 def scenes():
     for c, app in load_cases(DATA):
-        if c["id"] not in ("V202", "V211", "V215", "V216", "V210"):
+        if c["id"] not in ("V202", "V211", "V215", "V216"):
             continue
         menu = app["menu"]
         route = c["route"].copy()
@@ -25,7 +25,7 @@ def scenes():
                 menu = menu[k]
         route.extend(c["want"][k] for k in menu["fields"])
         for step in range(len(route)+1):
-            if c["id"] in ("V215","V216") and step < len(route):
+            if step != 2 and not (c["id"] == "V202" and step == 4):
                 continue
             yield dict(key=f'{c["id"]}-{step}', menu=json.loads(base64.b64decode(catalog(app,c["kind"]))), labels=route[:step])
 
@@ -46,7 +46,7 @@ def export(device, fixture):
     import os
     for scene in sample:
         key = scene["key"]
-        for _ in range(90):
+        for _ in range(180):
             if (root/key).is_file():
                 break
             time.sleep(0.5)
