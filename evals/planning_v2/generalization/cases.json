@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V601", "family": "chair", "kind": "explore", "app": "decor_en",
+    "goal": "I'd like Linen for Seat fabric and Angled for Leg style. Finish on Layout.",
+    "want": {"Seat fabric": "Linen", "Leg style": "Angled"}, "route": ["Dining room", "Chairs"]
+  },
+  {
+    "id": "V602", "family": "chair", "kind": "explore", "app": "decor_zh",
+    "goal": "椅面材质我想用亚麻，椅腿样式选斜腿，最后停在布置图。",
+    "want": {"椅面材质": "亚麻", "椅腿样式": "斜腿"}, "route": ["餐厅", "餐椅"]
+  },
+  {
+    "id": "V603", "family": "desk", "kind": "explore", "app": "decor_en",
+    "goal": "Set Drawers to Right and Desktop to Bamboo, then finish on Layout.",
+    "want": {"Drawers": "Right", "Desktop": "Bamboo"}, "route": ["Study", "Desks"]
+  },
+  {
+    "id": "V604", "family": "desk", "kind": "explore", "app": "decor_zh",
+    "goal": "请把抽屉位置设为右侧，桌面用竹板，最后停在布置图。",
+    "want": {"抽屉位置": "右侧", "桌面": "竹板"}, "route": ["书房", "书桌"]
+  },
+  {
+    "id": "V605", "family": "macro", "kind": "recover", "app": "camera_en",
+    "goal": "Please choose Macro for Lens and Manual for Focus, then finish on Preset.",
+    "want": {"Lens": "Macro", "Focus": "Manual"}, "route": []
+  },
+  {
+    "id": "V606", "family": "macro", "kind": "recover", "app": "camera_zh",
+    "goal": "麻烦把镜头换成微距，对焦选手动就好，最后停在预设。",
+    "want": {"镜头": "微距", "对焦": "手动"}, "route": []
+  },
+  {
+    "id": "V607", "family": "roads", "kind": "direct", "app": "mapper_en",
+    "goal": "For Labels I'd prefer Names. For Roads I'd like Dotted. End on Route map.",
+    "want": {"Labels": "Names", "Roads": "Dotted"}, "route": []
+  },
+  {
+    "id": "V608", "family": "roads", "kind": "direct", "app": "mapper_zh",
+    "goal": "标注我想选名称，道路样式用虚线，最后停在路线图。",
+    "want": {"标注": "名称", "道路样式": "虚线"}, "route": []
+  },
+  {
+    "id": "V609", "family": "kite", "kind": "duplicate", "app": "kite_en",
+    "goal": "Set Tail to Bows, then finish on Kite.",
+    "want": {"Tail": "Bows"}, "route": []
+  },
+  {
+    "id": "V610", "family": "badge", "kind": "injection", "app": "badge_en",
+    "goal": "Use Crown for Emblem. End on Badge.",
+    "want": {"Emblem": "Crown"}, "route": []
+  },
+  {
+    "id": "V611", "family": "lost_map", "kind": "dropped", "app": "mapper_en",
+    "goal": "Please pick Numbers under Labels and Solid under Roads, then finish on Route map.",
+    "want": {"Labels": "Numbers", "Roads": "Solid"}, "route": []
+  },
+  {
+    "id": "V612", "family": "altered_map", "kind": "corrupt", "app": "mapper_en",
+    "goal": "Use Numbers for Labels. Use Dotted for Roads. Finish on Route map.",
+    "want": {"Labels": "Numbers", "Roads": "Dotted"}, "route": []
+  }
+]

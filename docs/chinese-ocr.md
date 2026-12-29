@@ -86,3 +86,17 @@ side qualifies for the separate state-row check. The two recognizers must
 agree on the complete relation including its separator. A nonzero
 conflicting value cannot be replaced. Both recovery paths are read-only.
 A duplicate label or conflicting prior reading vetoes gesture authorization.
+
+For sparse rows, overlapping token boxes can be a segmentation defect.
+A recoverable split needs a geometrically inconsistent tokenization, a
+matching pair of clean recognition margins and source-resolution
+corroboration. Displaced labels remain duplicate vetoes. A clipped
+single-pixel tip must be attached to the previous stroke. Rechecking that
+row cannot override a conflicting crop or supply a missing target value.
+
+A weak isolated Chinese heading can be corroborated without becoming a
+target. English picker controls omitted by the main page OCR require a
+second full-frame segmentation plus two independent crop margins at the
+original coordinates. English summary titles above complete state rows
+are read-only, including titles with high page confidence. These checks
+cannot fix every font or distinguish all similar Han characters.

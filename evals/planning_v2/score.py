@@ -99,7 +99,12 @@ def sequence(c, r, arm):
 
 
 def analyze(folder, runtime=None):
-    runtime = runtime or suite.runtime_id()
+    local = suite.runtime_id()
+    runtime = runtime or local
+    # Literal and clean-label controls are recomputed, not stored in the
+    # receipts. A later goal compiler must never rescore an older baseline.
+    if runtime != local:
+        raise ValueError("rescore in the original runtime checkout")
     if not re.fullmatch("runtime-sha256:[a-f0-9]{64}", runtime):
         raise ValueError("expected a pinned candidate digest")
     cases, apps, tasks = corpus()
@@ -155,7 +160,7 @@ def analyze(folder, runtime=None):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("folder", type=Path)
-    cli.add_argument("--runtime", help="explicit candidate digest for historical receipts")
+    cli.add_argument("--runtime", help="assert the candidate digest of this checkout")
     args = cli.parse_args()
     result = analyze(args.folder, args.runtime)
     print(json.dumps(result, ensure_ascii=False, indent=2))

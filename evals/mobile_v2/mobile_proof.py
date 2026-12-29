@@ -168,8 +168,13 @@ def run_trial(case, app, trial, device_args, reopen):
                 elif "proposal" in event:
                     row["proposals"].append(event["proposal"])
                     row["observations"].append(event["observed"])
+                elif "ios_profile" in event:
+                    row["timings"] = event["ios_profile"]
+                elif "ocr_reuse" in event or "verification_failed" in event:
+                    row.setdefault("diagnostics",[]).append(event)
                 elif "verified_step" in event:
                     row["verified"].append(event["tap"])
+                    row.setdefault("transitions",[]).append(event)
                 elif "terminal_readback" in event:
                     row["terminal_ocr"].append(event["terminal_readback"])
                 elif "completed" in event:

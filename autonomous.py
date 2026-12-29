@@ -572,16 +572,16 @@ class NativeSource:
 
     def next(self,since,seconds):
         self.seq += 1
-        if isinstance(self.device,Android):
+        if isinstance(self.device,(Android, IOSTestDevice)):
             started,frame=self.device.timed_screenshot()
             return self.seq,started,frame
         return self.seq,time.monotonic(),self.device.screenshot()
 
 
 def fresh(source):
-    # Only direct Android observations can be reacquired here. Each attempt
+    # Only direct mobile observations can be reacquired here. Each attempt
     # rechecks foreground, never reuses stale pixels and dispatches no input.
-    native = isinstance(source, NativeSource) and isinstance(source.device, Android)
+    native = isinstance(source, NativeSource) and isinstance(source.device, (Android, IOSTestDevice))
     for _ in range(2 if native else 1):
         seq, at, frame = source.next(source.seq,15)
         if frame is not None and time.monotonic()-at <= 3:
@@ -822,8 +822,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     ios=isinstance(device,IOSTestDevice)
     # Only immediately preceding, independently verified video/native
     # observations are eligible for reuse, and only on new exact-pixel frames.
-    # Native-source mode and Android retain their original OCR behavior.
-    reuse=ios and not isinstance(source,NativeSource)
+    # Native iOS also takes two separate captures for a transition. Never
+    # reuse one capture to corroborate the other, even when pixels match.
+    reuse=ios and (not isinstance(source,NativeSource) or bool(actions))
     previous_video=previous_native=None
     terminal_pending=False
     scrolls=0
@@ -947,7 +948,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if anchor is not None:
             kind,item="scroll",anchor
         else:
-            kind,item=planner.decision(goal,items,history,frame)
+            kind,item=measure("planning",planner.decision,goal,items,history,frame)
         if time.monotonic()>=end:
             raise SafeStop("task deadline reached")
         if kind not in {"tap","scroll"} or (kind=="scroll" and anchor is None):
@@ -988,7 +989,14 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 # Refuse if either source sees the requested target, including
                 # a duplicate. Never scroll it out of view to resolve ambiguity.
             elif actions:
-                anchored,observation = recognize_native(native,lang)
+                if prior_native is not None and prior_native.matches(native,lang):
+                    # Rebuild positions from the previous independently verified
+                    # native observation only. Still check policy and duplicates.
+                    observation=prior_native
+                    anchored=candidates_from_words(native,observation.words)
+                    emit(json.dumps({"ocr_reuse":"action_native","step":applied+1}))
+                else:
+                    anchored,observation = measure("action_native_ocr",recognize_native,native,lang)
                 actions.corroborate(planner,items,anchored,item,frame,native)
                 check_lossless_target(args,native,{"action":"tap","x":item.x,"y":item.y},
                                       previous_native_ocr=observation)
@@ -1142,7 +1150,9 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 terminal_pending=True
             # Terminal confirmation always OCRs fresh frames in both sources.
             # Never use a candidate cache from an unverified or terminal transition.
-            if reuse and not any(c.text==wanted for c in (*changed,*native_items)):
+            final_edit = actions and set(planner.criteria) == planner.completed | {
+                c.text for c in items if planner.criteria.get(c.text) == item.text}
+            if reuse and not final_edit and not any(c.text==wanted for c in (*changed,*native_items)):
                 previous_video=(after,tuple(changed))
                 previous_native=native_observation
             if actions:

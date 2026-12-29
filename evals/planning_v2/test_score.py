@@ -28,6 +28,13 @@ def receipt():
                 evidence="persisted-state-readback", terminal=["two-fresh-source-ocr"], reason=None)
 
 
+class HistoricalControlTest(TestCase):
+    def test_recomputed_controls_cannot_change_their_runtime(self):
+        from .score import analyze
+        with self.assertRaisesRegex(ValueError, "original runtime"):
+            analyze(None, RUNTIME)
+
+
 class EvidenceTest(TestCase):
     def test_persisted_value_and_attribution_are_independent(self):
         r = receipt()

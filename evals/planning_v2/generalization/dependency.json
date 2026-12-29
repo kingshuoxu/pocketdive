@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V613", "board": "Keyboard", "needs": ["Alphabet", "Language"],
+    "goal": "Please set Alphabet to Cyrillic and Language to Russian, then finish on Keyboard.",
+    "options": {"Alphabet": ["Latin", "Cyrillic"], "Key size": ["Large", "Small"], "Language": ["Russian", "English"]},
+    "want": {"Language": "Russian", "Alphabet": "Cyrillic"}
+  },
+  {
+    "id": "V614", "board": "键盘", "needs": ["字母表", "语言"],
+    "goal": "请把字母表设为西里尔字母，语言选俄语，最后停在键盘。",
+    "options": {"语言": ["英语", "俄语"], "字母表": ["西里尔字母", "拉丁字母"], "按键大小": ["小号", "大号"]},
+    "want": {"语言": "俄语", "字母表": "西里尔字母"}
+  }
+]

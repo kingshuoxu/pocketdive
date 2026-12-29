@@ -101,8 +101,8 @@ def ocr(frame, language, psm=None):
         from ocr_fallback import recognize_chinese
         return recognize_chinese(frame, tokens, ocr, norm)
     if psm is None and language == "eng":
-        from ocr_fallback import verify_summary_heading
-        return verify_summary_heading(frame, tokens, ocr)
+        from ocr_english import recognize_english
+        return recognize_english(frame, tokens, ocr, norm)
     return tokens
 
 
@@ -273,12 +273,31 @@ class AmbiguousVisualTarget(RuntimeError):
     """Independent lossless evidence suggests more than one eligible location."""
 
 
-def decode_png(png):
+def decode_png(png, *, in_process=False):
     if not png.startswith(b"\x89PNG\r\n\x1a\n") or not 33 <= len(png) <= 24_000_000:
         raise ValueError("invalid device screenshot")
     width,height = struct.unpack(">II",png[16:24])
     if not (width > 0 and height > 0 and width*height <= MAX_PIXELS):
         raise ValueError("unsupported screenshot dimensions")
+    # Appium produces full-resolution RGB or opaque RGBA PNGs. Avoid
+    # starting a video decoder for each still on a busy simulator host.
+    # Reject malformed or translucent captures. Keep the original decoder
+    # for less common formats and installations without OpenCV.
+    if in_process and png[8:16] == b"\0\0\0\rIHDR" and png[24:26] in (b"\x08\x02",b"\x08\x06"):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            pass
+        else:
+            try:
+                pixels = cv2.imdecode(np.frombuffer(png,dtype=np.uint8),cv2.IMREAD_UNCHANGED)
+            except cv2.error as exc:
+                raise ValueError("invalid iOS PNG") from exc
+            if (pixels is None or pixels.shape not in ((height,width,3),(height,width,4))
+                    or pixels.dtype!=np.uint8 or (pixels.shape[2]==4 and not np.all(pixels[:,:,3]==255))):
+                raise ValueError("incomplete or translucent iOS PNG")
+            return Frame(width,height,cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB).tobytes())
     image = subprocess.run(decoder("pipe:0",False),check=True,input=png,stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE,timeout=8).stdout
     from io import BytesIO
@@ -361,13 +380,19 @@ class IOSTestDevice:
             raise RuntimeError("iOS foreground is not the selected test app; stopping")
 
     def screenshot(self):
+        return self.timed_screenshot()[1]
+
+    def timed_screenshot(self):
         self.assert_foreground()
+        # As on Android, preflight precedes acquisition. Decode and
+        # postflight count toward frame age.
+        started = time.monotonic()
         value=self.request("/screenshot",timeout=12,cap=32_100_000)
         if not isinstance(value,str):
             raise ValueError("invalid Appium screenshot response")
-        frame=self.timed("screenshot_decode",lambda:decode_png(base64.b64decode(value,validate=True)))
+        frame=self.timed("screenshot_decode",lambda:decode_png(base64.b64decode(value,validate=True),in_process=True))
         self.assert_foreground()
-        return frame
+        return started,frame
 
     def guard_input(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None, alternate_frames=()):
         """Apply the same final full-frame check to pointer and element taps."""
@@ -753,6 +778,8 @@ def codec_agrees(video, still):
     if (video.width, video.height) != (still.width, still.height):
         return False
     pixels = video.width * video.height
+    if pixels > 0 and len(video.rgb) == pixels * 3 and video.rgb == still.rgb:
+        return True
     stride = 3 * max(1, pixels // 24000)
     samples = range(0, len(video.rgb), stride)
     if not samples:

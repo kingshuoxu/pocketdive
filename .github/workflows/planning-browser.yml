@@ -10,12 +10,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [v2, v3, v4, v5]
+        suite: [v2, v3, v4, v5, v6]
     env:
       PD_PLANNING_SET: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     container: python:3.12-trixie
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash

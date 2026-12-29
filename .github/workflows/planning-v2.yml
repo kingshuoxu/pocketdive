@@ -7,7 +7,12 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15-intel
+    # Compare the same application and budget across two independent hosts.
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.host }}
     timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -53,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-v2
+          name: ios-v2-${{ matrix.host }}
           path: ios-v2.jsonl
           if-no-files-found: error
           retention-days: 7

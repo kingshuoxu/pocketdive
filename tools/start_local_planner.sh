@@ -16,4 +16,10 @@ printf '%s  %s\n' 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e940
 server=$(find "$dir" -type f -name llama-server | head -1)
 test -x "$server"
 export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
-exec "$server" -m "$dir/model.gguf" --alias local-qwen --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 4 --n-gpu-layers 0 --parallel 1
+# Only the cloud iOS smoke harness opts into eager loading. Keep inference
+# on loopback and avoid spinning idle threads while XCTest owns the CPU.
+set --
+if [[ "${PD_SIMULATOR_CPU:-}" == ios && "$(uname -s)" == Darwin ]]; then
+  set -- --no-mmap --poll 0 --poll-batch 0
+fi
+exec "$server" "$@" -m "$dir/model.gguf" --alias local-qwen --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 4 --n-gpu-layers 0 --parallel 1
