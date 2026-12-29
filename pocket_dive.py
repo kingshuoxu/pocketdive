@@ -782,8 +782,8 @@ def check_lossless_target(args, still, action, *, previous_native_ocr=None):
         words=previous_native_ocr.words
     else:
         words=ocr(still,args.lang)
-    if any(t.get("readback_only") and label_key(t["text"]) == label_key(args.target_text)
-           for t in words):
+    if any(t.get("readback_only") and label_key(args.target_text) in
+           t.get("veto_labels", [label_key(t["text"])]) for t in words):
         raise RuntimeError("readback-only heading cannot authorize a gesture")
     if "chi_sim" in args.lang.split("+"):
         # A sparse-only retry cannot override a weak or conflicting row from

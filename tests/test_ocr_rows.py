@@ -5,7 +5,9 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from locator import label_hits
-from ocr_fallback import _COMPLETE, _merge, _native_short_row, recognize_chinese, verify_summary_heading
+from ocr_fallback import (_COMPLETE, _merge, _native_short_row, _nested_stroke, _title_band,
+                          _verify_erased_values, _verify_han_title, recognize_chinese,
+                          verify_summary_heading)
 from ocr_rows import _decode, _engine, _predict, read_rows
 from pocket_dive import AmbiguousVisualTarget, Frame, check_lossless_target, norm
 
@@ -113,6 +115,77 @@ class LanguageGuard(TestCase):
 
 @skipUnless(np is not None, "requires optional OpenCV and NumPy")
 class RowRecognizer(TestCase):
+    def test_overlapping_empty_value_requires_two_exact_literal_reads(self):
+        rgb = np.full((160, 210, 3), 255, np.uint8)
+        frame = Frame(210, 160, rgb.tobytes())
+        row = [token("底", 43, 40, 20), token("色", 93, 60, 20), token("=", 73, 85, 10),
+               token("口", 0, 100, 18), token("月", 0, 102, 15), token("五", 0, 120, 20)]
+        def recover(original, field="底", mark="=", value="明红", score=87, pair_score=95):
+            def line(pad):
+                return [token(field, 70, pad, 20), token("色", 96, pad+20, 20),
+                        token(mark, 90, pad+45, 10), token(value, score, pad+60, 40)]
+            read = Mock(side_effect=[line(4), line(10)])
+            with patch("ocr_rows.read_rows", return_value={0: ("底色=明红", pair_score)}):
+                return _verify_erased_values(frame, rgb, [(40,30,100,20)], original, original,
+                                             {0: ("底色=明红", 88)}, [], read, norm, cv2, np)
+        self.assertEqual(recover(row)[0]["text"], "底色=明红")
+        self.assertTrue(recover(row)[0]["readback_only"])
+        for bad in (dict(score=79), dict(mark=":"), dict(value="亮红"), dict(field="亮"),
+                    dict(pair_score=89)):
+            self.assertEqual(recover(row, **bad), row)
+        for i, change in [(0, dict(text="天", confidence=91)), (2, dict(text=":")),
+                          (3, dict(confidence=1)), (4, dict(box=[119,30,1,20]))]:
+            changed = list(row)
+            changed[i] = dict(row[i], **change)
+            self.assertEqual(recover(changed), changed)
+        other = dict(token("底色=暗红", 54), box=[40,100,100,20])
+        with self.assertRaisesRegex(RuntimeError, "duplicate"):
+            recover([*row, other])
+
+    def test_only_aligned_ink_caps_and_nested_zero_strokes(self):
+        rgb = np.full((200, 180, 3), 255, np.uint8)
+        rgb[36:56, 48:108] = 0
+        rgb[26:34, 51:105] = 0
+        self.assertEqual(_title_band(rgb, (48,36,60,20), np), (48,26,60,30))
+        rgb[26:34, 12:20] = 0
+        self.assertIsNone(_title_band(rgb, (48,36,60,20), np))
+        rgb[26:34, 12:20] = 255
+        rgb[16:19, 51:105] = 0
+        self.assertIsNone(_title_band(rgb, (48,36,60,20), np))
+        word = token("音色", 76, w=60)
+        extra = dict(token("一", 0), box=[50, 28, 20, 6])
+        self.assertEqual(_nested_stroke([extra, word], 26), "音色")
+        self.assertIsNone(_nested_stroke([dict(extra, confidence=1), word], 26))
+        self.assertIsNone(_nested_stroke([dict(extra, box=[25,28,20,6]), word], 26))
+
+    def test_title_agreement_preserves_vetoes_and_does_not_authorize_taps(self):
+        rgb = np.full((320, 180, 3), 255, np.uint8)
+        rgb[26:34, 51:105] = rgb[36:56, 48:108] = 0
+        frame = Frame(180, 320, rgb.tobytes())
+        boxes = [(48,36,60,20), (48,125,40,20), (48,200,40,20)]
+        old = dict(token("I", 32), box=[48,26,56,30])
+        choices = [dict(token(t, 93), box=list(b)) for t,b in zip(["明亮","柔和"],boxes[1:])]
+        def verify(pair=("音色", 96), sheet=("音色", 94), single=("音色", 88), extra=()):
+            data = [old, *choices, *extra]
+            crop = dict(token(*single), box=[6,6,60,30])
+            with patch("ocr_rows.read_rows", return_value={0:pair}), patch(
+                    "ocr_fallback._probe", return_value={0:sheet}):
+                return _verify_han_title(frame, rgb, boxes, data, data, [{}],
+                                         Mock(return_value=[crop]), norm, cv2, np)
+        verified = verify()
+        self.assertEqual(verified[0]["text"], "音色")
+        self.assertEqual(verified[0]["confidence"], 88)
+        self.assertEqual(verified[1:], choices)
+        for label in ["音色", "I"]:
+            with patch("pocket_dive.ocr", return_value=verified), self.assertRaisesRegex(
+                    RuntimeError, "readback-only"):
+                check_lossless_target(SimpleNamespace(lang="chi_sim",target_text=label), frame, {})
+        for opts in [dict(pair=("音色",89)), dict(sheet=("音色",79)), dict(single=("音色",79)),
+                     dict(sheet=("颜色",97)), dict(single=("颜色",97))]:
+            self.assertEqual(verify(**opts), [old, *choices])
+        with self.assertRaisesRegex(RuntimeError, "duplicate"):
+            verify(extra=[dict(token("音色", 27), box=[48,260,60,30])])
+
     def test_native_glyphs_only_confirm_a_complete_source_read(self):
         rgb = np.full((100, 140, 3), 255, np.uint8)
         frame = Frame(140, 100, rgb.tobytes())

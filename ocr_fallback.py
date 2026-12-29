@@ -300,7 +300,7 @@ def _merge(frame, primary, boxes, probes, norm, pairs=None, compact=()):
     return sorted(output, key=lambda t: (t["box"][1], t["box"][0]))
 
 
-def _native_short_row(frame, rgb, box, paired, read, cv2, np):
+def _native_short_row(frame, rgb, box, paired, read, cv2, np, *, value_only=False):
     """Verify an otherwise undetected small row before binarizing or resizing it.
 
     Preserve tiny strokes by running two segmentations directly on source
@@ -345,6 +345,20 @@ def _native_short_row(frame, rgb, box, paired, read, cv2, np):
         right = max(t["box"][0]+t["box"][2] for t in words)
         if abs(left-pad) > .2*h or abs(right-pad-w) > .2*h:
             continue
+        if value_only:
+            # The independent whole-line recognizer checks the field name.
+            # Tesseract must spell the *entire* relation identically and
+            # independently confirm the literal separator and every value
+            # character. Never synthesize a relation from two partial reads.
+            if _canonical(label_key(" ".join(t["text"] for t in words))) != text:
+                return None
+            delimiters = [j for j,t in enumerate(words) if t["text"] in (":", "=")]
+            if len(delimiters) != 1 or not 0 < delimiters[0] < len(words)-1:
+                return None
+            score_value = min(t["confidence"] for t in words[delimiters[0]:])
+            if score_value >= 80:
+                scores.append(score_value)
+            continue
         confidence = min(t["confidence"] for t in words)
         if confidence >= 80:
             agrees = (all(t["text"] == ch for t, ch in zip(words, text, strict=True))
@@ -355,6 +369,166 @@ def _native_short_row(frame, rgb, box, paired, read, cv2, np):
     if len(scores) == 2:
         return text, min(score, paired[1], *scores)
     return None
+
+
+def _overlapping_erasure(words, text):
+    """A broken value can yield several overlapping *zero* score fragments."""
+    match = re.fullmatch(f"({_HAN})([:=])({_HAN})", text)
+    if not match:
+        return False
+    field, separator, value = match.groups()
+    ordered = sorted(words, key=lambda t: t["box"][0])
+    marks = [i for i,t in enumerate(ordered) if t["text"] in (":", "=")]
+    if len(marks) != 1 or ordered[marks[0]]["text"] != separator:
+        return False
+    key, fragments = ordered[:marks[0]], ordered[marks[0]+1:]
+    original = [(ch,t["confidence"]) for t in key for ch in label_key(t["text"])]
+    if (len(original) != len(field) or not re.fullmatch(_HAN, "".join(c for c,_ in original))
+            or any(a != b and score >= 80 for (a,score),b in zip(original,field))
+            or not any(score >= 80 for _,score in original)):
+        return False
+    if len(fragments) <= len(value) or any(t["confidence"] != 0 for t in fragments):
+        return False
+    if not all(re.fullmatch(_HAN, t["text"]) for t in fragments):
+        return False
+    boxes = [t["box"] for t in fragments]
+    return any(a[0]+a[2]-b[0] >= .5*min(a[2],b[2]) for a,b in zip(boxes,boxes[1:]))
+
+
+def _verify_erased_values(frame, rgb, boxes, primary, output, pairs, probes, read, norm, cv2, np):
+    """Recheck only unchanged, visibly segmented, unreadable state rows."""
+    remaining = 2
+    for i, (text, score) in pairs.items():
+        if not remaining or not re.search("[:=]", text):
+            continue
+        x, y, w, h = boxes[i]
+        row = [t for t in primary if y <= t["box"][1]+t["box"][3]/2 < y+h]
+        if (not _overlapping_erasure(row, text) or any(t not in output for t in row)
+                or any(t["box"][0] < x-h/2 or t["box"][0]+t["box"][2] > x+w+h/2 for t in row)
+                or any(i in p and p[i][1] >= 80 and _canonical(p[i][0]) != text for p in probes)):
+            continue
+        remaining -= 1
+        full = _native_short_row(frame, rgb, boxes[i], (text, score), read, cv2, np, value_only=True)
+        if not full:
+            continue
+        # Neither a duplicate nor an alternate reading of the field may
+        # disappear when replacing the damaged row.
+        others = [t for t in output if t not in row]
+        ordered = sorted(row, key=lambda t: t["box"][0])
+        before = _canonical(label_key(" ".join(t["text"] for t in ordered)))
+        keys = {re.split("[:=]", s)[0] for s in (before, text)}
+        if any(re.split("[:=]", _canonical(t.text))[0] in keys for t in ocr_labels(others)):
+            raise RuntimeError("possible duplicate field after OCR readback")
+        blocked = {text, before, *keys, *(t.text for t in ocr_labels(row))}
+        others.append(dict(text=text, confidence=full[1], box=list(boxes[i]),
+                           center=[norm(x+w/2, frame.width), norm(y+h/2, frame.height)],
+                           line=["state", str(i)], word_number=1, readback_only=True,
+                           veto_labels=sorted(blocked)))
+        output = sorted(others, key=lambda t: (t["box"][1], t["box"][0]))
+    return output
+
+
+def _title_band(rgb, box, np):
+    """Recover only an aligned cap cut off by a narrow horizontal gap."""
+    x, y, w, h = box
+    ink = rgb[:y+h+1, :, 1] < 153
+    rows = np.flatnonzero(ink.any(axis=1))
+    if not len(rows):
+        return None
+    top, end = int(rows[0]), int(rows[-1])+1
+    if top == y:
+        return box
+    if (end-top > min(128, 1.65*h) or np.diff(rows).max(initial=0) > 3
+            or (end > y+h and ink[-1].sum() > 1)):
+        return None
+    cap = np.flatnonzero(ink[:y].any(axis=0))
+    if (not len(cap) or cap[0] < x or cap[-1] >= x+w or cap[0]-x > .25*h
+            or x+w-1-cap[-1] > .25*h or ink[:, :x].any() or ink[:, x+w:].any()):
+        return None
+    return x, top, w, end-top
+
+
+def _nested_stroke(words, height):
+    """A zero-score cap may overlap a full glyph. Never drop a prefix."""
+    small = [t for t in words if t["confidence"] == 0 and t["box"][3] <= .30*height]
+    if len(small) != 1:
+        return None
+    x, y, w, h = small[0]["box"]
+    rest = [t for t in words if t is not small[0]]
+    if not any(t["confidence"] > 0 and th >= .75*height and tx-2 <= x and ty-2 <= y
+               and x+w <= tx+tw+2 and y+h <= ty+th+2
+               for t in rest for tx, ty, tw, th in [t["box"]]):
+        return None
+    labels = list(ocr_labels(rest))
+    return labels[0].text if len(labels) == 1 else None
+
+
+def _verify_han_title(frame, rgb, boxes, primary, output, probes, read, norm, cv2, np):
+    """Corroborate a read-only heading. Never propose or restore tap targets."""
+    if len(boxes) < 3:
+        return output
+    _, y, _, h = boxes[0]
+    if y+h > .25*frame.height or boxes[1][1] < y+2*h:
+        return output
+
+    def on_top(t):
+        return t["box"][1]+t["box"][3]/2 < y+h
+
+    old = [t for t in primary if on_top(t)]
+    replaced = [t for t in output if on_top(t)]
+    others = [t for t in output if not on_top(t)]
+    prior = list(ocr_labels(old)) + list(ocr_labels(replaced))
+    if (not old or any(t.confidence >= 80 or re.search(r"[:=0-9]", t.text) for t in prior)
+            or sum(t.confidence >= 80 for t in ocr_labels(others)) < 2):
+        return output
+    box = _title_band(rgb, boxes[0], np)
+    if not box:
+        return output
+    x, top, w, height = box
+    nested = _nested_stroke(old, height)
+    if (not nested and (box == boxes[0] or any(t["confidence"] >= 80 for t in old))):
+        return output
+    if any(t["box"][0] < x-.2*height or t["box"][0]+t["box"][2] > x+w+.2*height
+           for t in old):
+        return output
+    from ocr_rows import read_rows
+    full = read_rows(rgb, [box], re.compile(_HAN), cv2, np).get(0)
+    if not full:
+        return output
+    text, score = full
+    if (score < 90 or not 2 <= len(text) <= 12 or not .8 <= w/(height*len(text)) <= 1.2
+            or (nested and nested != text)
+            or any(t.text != text and (text in t.text or
+                   (len(t.text) >= 2 and re.fullmatch(_HAN, t.text))) for t in prior)
+            or any(p[0][0] != text for p in probes if 0 in p and p[0][1] >= 80)):
+        return output
+    # Verify the whole line with two segmentations, including unscaled
+    # original pixels. Do not transfer confidence from individual fragments.
+    sheet = (probes[0] if box == boxes[0] else
+             _probe(frame, [box, *boxes[1:]], rgb, 24, 6, read, cv2, np)).get(0)
+    pad = round(.20*height)
+    if (not sheet or sheet[0] != text or sheet[1] < 80 or min(x, top) < pad
+            or x+w+pad > frame.width or top+height+pad > frame.height):
+        return output
+    crop = rgb[top-pad:top+height+pad, x-pad:x+w+pad]
+    outside = crop[:, :, 1] < 153
+    outside[pad:pad+height, pad:pad+w] = False
+    if outside.any():
+        return output
+    single = read(type(frame)(w+2*pad, height+2*pad, crop.tobytes()), "chi_sim", psm=13)
+    if (not single or len(single) >= 100 or len({tuple(t["line"]) for t in single}) != 1
+            or label_key(" ".join(t["text"] for t in single)) != text
+            or min(t["confidence"] for t in single) < 80
+            or abs(min(t["box"][0] for t in single)-pad) > .23*height
+            or abs(max(t["box"][0]+t["box"][2] for t in single)-pad-w) > .23*height):
+        return output
+    blocked = {t.text for t in prior} | {text} | {label_key(t["text"]) for t in old}
+    if any(t.text in blocked for t in ocr_labels(others)):
+        raise RuntimeError("possible duplicate of a read-only heading")
+    title = dict(text=text, confidence=min(score, sheet[1], *(t["confidence"] for t in single)),
+                 box=list(box), center=[norm(x+w/2, frame.width), norm(top+height/2, frame.height)],
+                 line=["title", "0"], word_number=1, readback_only=True, veto_labels=sorted(blocked))
+    return [title, *others]
 
 
 def recognize_chinese(frame, primary, read, norm):
@@ -408,4 +582,8 @@ def recognize_chinese(frame, primary, read, norm):
         columns = np.flatnonzero((rgb[y:y+h, x:x+w, 1] < 153).any(axis=0))
         if np.diff(columns).max(initial=0) <= .30 * h:
             compact.add(i)
-    return _merge(frame, primary, boxes, probes + [retries], norm, pairs, compact)
+    probes.append(retries)
+    output = _merge(frame, primary, boxes, probes, norm, pairs, compact)
+    output = _verify_erased_values(frame, rgb, boxes, primary, output, pairs, probes,
+                                   read, norm, cv2, np)
+    return _verify_han_title(frame, rgb, boxes, primary, output, probes, read, norm, cv2, np)

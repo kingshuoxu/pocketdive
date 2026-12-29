@@ -77,3 +77,12 @@ per eligible row. It requires both a full-line read and a second check of
 the same pixels, matching two clean-margin neural reads. It can check at
 most two such rows per screenshot. Sparse character boxes are allowed
 only to corroborate an existing complete label under strict cell geometry.
+
+For a separated horizontal stroke or a zero-confidence stroke contained in
+a heading, the recognizer can independently confirm the full top line.
+Only a distinct heading above two other reliable rows qualifies. Only an
+intact relation with overlapping zero-confidence fragments on its value
+side qualifies for the separate state-row check. The two recognizers must
+agree on the complete relation including its separator. A nonzero
+conflicting value cannot be replaced. Both recovery paths are read-only.
+A duplicate label or conflicting prior reading vetoes gesture authorization.
