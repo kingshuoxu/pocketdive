@@ -26,6 +26,26 @@ def merge(original, text, probes=()):
 
 
 class LanguageGuard(TestCase):
+    def test_only_complete_reads_can_replace_a_visibly_clipped_page_segment(self):
+        frame = Frame(180, 160, b"")
+        def observe(original, extra=(), *, first=("待机", 88), second=("待机", 93),
+                    pair=("待机", 95), compact=True):
+            return _merge(frame, [original, *extra], [(50, 30, 42, 20)],
+                          [{0: first}, {0: second}], norm, {0: pair}, {0} if compact else set())
+        prefix = token("待", 91, w=20)
+        full = observe(prefix)
+        self.assertEqual([(t["text"], t["box"], t["confidence"]) for t in full],
+                         [("待机", [50, 30, 42, 20], 88)])
+        for opts in (dict(first=("待机", 79)), dict(second=("待命", 97)),
+                     dict(pair=("待机", 89)), dict(compact=False)):
+            self.assertFalse(label_hits("待机", observe(prefix, **opts), lambda x,y:(x,y)))
+        for other in (token("待", 91, w=40), token("机", 91, x=71, w=20),
+                      token("开", 91, w=20), token("待机中", 91)):
+            self.assertFalse(label_hits("待机", observe(other), lambda x,y:(x,y)))
+        weak_copy = dict(token("待机", 10), box=[50, 110, 42, 20])
+        with self.assertRaisesRegex(RuntimeError, "duplicate"):
+            observe(prefix, [weak_copy])
+
     def test_only_corroborated_compact_longer_label_can_explain_a_twin(self):
         frame = Frame(200, 140, b"")
         args = SimpleNamespace(lang="chi_sim", target_text="打印", target_region=None)

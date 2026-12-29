@@ -56,3 +56,17 @@ Dense layouts, inverted contrast, low resolution, mixed-script labels and
 unusual fonts may still yield incomplete observations. Record abstentions and
 wrong touches separately. Recheck both positive and refusal cases before
 changing the weight file, thresholds or preprocessing.
+
+## Additional readback protections
+
+Each isolated strip has its own recognition width. A neighbouring line's
+length cannot change the CTC padding. For a possible clipped Han prefix,
+the missing ink must measure one glyph at the end of the original box.
+Require both Tesseract crops and both clean-margin recognizer passes to
+independently read the same complete string. A possible second copy remains
+a veto. No glyph is supplied by dictionary matching or by the goal.
+
+On an English results page with confidently recognized literal state rows,
+a weak single-word heading may be confirmed by the two crop margins and
+a separate exact Tesseract read. Such a heading is marked readback-only
+and cannot pass the native gesture check.

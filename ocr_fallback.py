@@ -175,6 +175,29 @@ def _consistent_row(original, reading):
     return True
 
 
+def _clipped_prefix(original, box, paired, observed):
+    """Recognize one omitted final glyph only with four full-row reads.
+
+    The page segment must stop a glyph short of the actual ink. Merely
+    sharing a prefix with a longer string is never enough.
+    """
+    text, score = paired
+    if (not original or score < 90 or not re.fullmatch(_HAN, text)
+            or len(observed) != 2 or any(t != text or c < 80 for t, c in observed)):
+        return False
+    ordered = sorted(original, key=lambda t: t["box"][0])
+    if (any(t["confidence"] < 80 for t in ordered)
+            or len({tuple(t["line"]) for t in ordered}) != 1
+            or label_key(" ".join(t["text"] for t in ordered)) != text[:-1]):
+        return False
+    x, _, w, h = box
+    start = ordered[0]["box"][0]
+    end = max(t["box"][0] + t["box"][2] for t in ordered)
+    pitch = w / len(text)
+    return (.8 * h <= pitch <= 1.2 * h and abs(start - x) <= .2 * h
+            and .75 * pitch <= x + w - end <= 1.3 * pitch)
+
+
 def _merge(frame, primary, boxes, probes, norm, pairs=None, compact=()):
     """Keep whole rows. Conflicting confident evidence is a veto, never a vote."""
     output = list(primary)
@@ -191,8 +214,16 @@ def _merge(frame, primary, boxes, probes, norm, pairs=None, compact=()):
         labels = list(ocr_labels(original))
         reliable = [label for label in labels if label.confidence >= 80]
         choices = [pair for pair in observed if pair[1] >= 80]
+        clipped = False
         if paired:
-            if _consistent_row(original, paired[0]):
+            clipped = index in compact and _clipped_prefix(original, boxes[index], paired, observed)
+            if clipped:
+                # Even a weak copy outside this rectangle prevents treating
+                # the full row as an unambiguous control.
+                others = [t for t in primary if t not in original]
+                if any(label.text == paired[0] for label in ocr_labels(others)):
+                    raise RuntimeError("possible duplicate of a clipped OCR label")
+            if clipped or _consistent_row(original, paired[0]):
                 # Only compatible whole-row evidence can replace a fragmented
                 # row. Its original box is retained. A displaced reading may
                 # still veto a supposedly unique control elsewhere.
@@ -240,7 +271,7 @@ def _merge(frame, primary, boxes, probes, norm, pairs=None, compact=()):
         if reliable:
             continue
 
-        text, confidence = max(choices, key=lambda pair: pair[1])
+        text, confidence = (min if clipped else max)(choices, key=lambda pair: pair[1])
         # Retain weak OCR evidence when a new reading would remove an
         # existing relation or convert a longer label to a substring.
         before = [_canonical(label.text) for label in labels]
