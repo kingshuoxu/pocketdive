@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -25,6 +25,10 @@ jobs:
           node-version: '22'
       - name: Run local model on a disposable iPhone and verify by relaunch
         run: bash evals/mobile_v2/run_ios.sh ios-v2.jsonl
+      - name: Check all native receipts
+        if: always()
+        shell: bash
+        run: python3 -m evals.mobile_v2.check ios ios-v2.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,6 +71,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m unittest evals.mobile_v2.test_mobile_proof evals.mobile_v2.test_ios_runner
           bash tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
           planner=$!
           trap 'status=$?; if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; adb -s emulator-5554 emu kill || true; exit "$status"' EXIT
@@ -90,6 +95,10 @@ jobs:
             curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
           fi
           python3 -u -m evals.mobile_v2.android_runner --serial emulator-5554 | tee android-v2.jsonl
+      - name: Check all native receipts
+        if: always()
+        shell: bash
+        run: python3 -m evals.mobile_v2.check android android-v2.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:

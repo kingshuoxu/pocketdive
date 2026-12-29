@@ -100,6 +100,9 @@ def ocr(frame, language, psm=None):
     if psm is None and "chi_sim" in language.split("+"):
         from ocr_fallback import recognize_chinese
         return recognize_chinese(frame, tokens, ocr, norm)
+    if psm is None and language == "eng":
+        from ocr_fallback import verify_summary_heading
+        return verify_summary_heading(frame, tokens, ocr)
     return tokens
 
 
@@ -779,6 +782,9 @@ def check_lossless_target(args, still, action, *, previous_native_ocr=None):
         words=previous_native_ocr.words
     else:
         words=ocr(still,args.lang)
+    if any(t.get("readback_only") and label_key(t["text"]) == label_key(args.target_text)
+           for t in words):
+        raise RuntimeError("readback-only heading cannot authorize a gesture")
     if "chi_sim" in args.lang.split("+"):
         # A sparse-only retry cannot override a weak or conflicting row from
         # the independently captured, lossless Chinese observation.

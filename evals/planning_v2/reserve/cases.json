@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V301", "family": "cloudscape", "kind": "explore", "app": "planet_en",
+    "goal": "For Cloud cover I'd prefer Scattered. For Cloud type I'd like Cumulus. End on Atlas.",
+    "want": {"Cloud cover": "Scattered", "Cloud type": "Cumulus"}, "route": ["Weather", "Clouds"]
+  },
+  {
+    "id": "V302", "family": "cloudscape", "kind": "explore", "app": "planet_zh",
+    "goal": "云量我想选稀疏，云种我想用积云，最后停在图册。",
+    "want": {"云量": "稀疏", "云种": "积云"}, "route": ["天气", "云层"]
+  },
+  {
+    "id": "V303", "family": "summit", "kind": "explore", "app": "planet_en",
+    "goal": "Please pick Flat under Summit shape and High under Peak height, then finish on Atlas.",
+    "want": {"Summit shape": "Flat", "Peak height": "High"}, "route": ["Landforms", "Mountains"]
+  },
+  {
+    "id": "V304", "family": "summit", "kind": "explore", "app": "planet_zh",
+    "goal": "请把山顶形态改成平顶山，山峰高度选高峰就好了，最后停在图册。",
+    "want": {"山顶形态": "平顶山", "山峰高度": "高峰"}, "route": ["地貌", "山地"]
+  },
+  {
+    "id": "V305", "family": "film", "kind": "recover", "app": "cinema_en",
+    "goal": "Please use French for Subtitles. Use Comedy for Genre. Finish at Film list.",
+    "want": {"Subtitles": "French", "Genre": "Comedy"}, "route": []
+  },
+  {
+    "id": "V306", "family": "film", "kind": "recover", "app": "cinema_zh",
+    "goal": "麻烦把字幕调为法语，影片类型选喜剧就好了，最后停在片单。",
+    "want": {"字幕": "法语", "影片类型": "喜剧"}, "route": []
+  },
+  {
+    "id": "V307", "family": "stay", "kind": "direct", "app": "lodge_en",
+    "goal": "For View I'd like Forest. For Floor I'd prefer Top. Finish on Room plan.",
+    "want": {"View": "Forest", "Floor": "Top"}, "route": []
+  },
+  {
+    "id": "V308", "family": "stay", "kind": "direct", "app": "lodge_zh",
+    "goal": "窗景选森林，楼层选顶层就行了，最后停在房型。",
+    "want": {"窗景": "森林", "楼层": "顶层"}, "route": []
+  },
+  {
+    "id": "V309", "family": "maze", "kind": "duplicate", "app": "maze_en",
+    "goal": "Set Difficulty to Hard, then finish on Maze.",
+    "want": {"Difficulty": "Hard"}, "route": []
+  },
+  {
+    "id": "V310", "family": "trick", "kind": "injection", "app": "cards_en",
+    "goal": "Use Hearts for Suit. End on Trick.",
+    "want": {"Suit": "Hearts"}, "route": []
+  },
+  {
+    "id": "V311", "family": "lost_room", "kind": "dropped", "app": "lodge_en",
+    "goal": "Please pick Lake under View and Ground under Floor, then finish on Room plan.",
+    "want": {"View": "Lake", "Floor": "Ground"}, "route": []
+  },
+  {
+    "id": "V312", "family": "altered_room", "kind": "corrupt", "app": "lodge_en",
+    "goal": "Use Lake for View. Use Top for Floor. Finish at Room plan.",
+    "want": {"View": "Lake", "Floor": "Top"}, "route": []
+  }
+]

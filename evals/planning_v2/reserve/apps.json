@@ -1,0 +1,63 @@
+{
+  "planet_en": {
+    "title": "Planet model", "summary": "Atlas", "lang": "eng", "mirror": false,
+    "menu": {
+      "Landforms": {
+        "Mountains": {"fields": {"Peak height": ["Low", "High"], "Summit shape": ["Flat", "Conical", "Jagged"]}},
+        "Coast": {"fields": {"Beach": ["Pebbles", "Coral"]}}
+      },
+      "Weather": {
+        "Wind": {"fields": {"Direction": ["North", "South"]}},
+        "Clouds": {"fields": {"Cloud type": ["Cirrus", "Stratus", "Cumulus"], "Cloud cover": ["Scattered", "Overcast"]}}
+      }
+    }
+  },
+  "planet_zh": {
+    "title": "星球模型", "summary": "图册", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "天气": {
+        "气流": {"fields": {"风向": ["南风", "北风"]}},
+        "云层": {"fields": {"云种": ["积云", "卷云", "层云"], "云量": ["密集", "稀疏"]}}
+      },
+      "地貌": {
+        "山地": {"fields": {"山峰高度": ["高峰", "低峰"], "山顶形态": ["锥形山", "平顶山", "锯齿峰"]}},
+        "海岸": {"fields": {"海滩": ["珊瑚", "卵石"]}}
+      }
+    }
+  },
+  "cinema_en": {
+    "title": "Cinema", "summary": "Film list", "lang": "eng", "mirror": false,
+    "menu": {
+      "Screenings": {"fields": {"Genre": ["Comedy", "Drama"], "Subtitles": ["Spanish", "French"]}},
+      "Showtimes": {"fields": {"Genre": ["Comedy", "Drama"], "Subtitles": ["Spanish", "French"]}},
+      "Listings": {"fields": {"Genre": ["Comedy", "Drama"], "Subtitles": ["Spanish", "French"]}}
+    }
+  },
+  "cinema_zh": {
+    "title": "影院", "summary": "片单", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "排片": {"fields": {"影片类型": ["剧情片", "喜剧"], "字幕": ["法语", "西班牙语"]}},
+      "放映": {"fields": {"影片类型": ["剧情片", "喜剧"], "字幕": ["法语", "西班牙语"]}},
+      "场次": {"fields": {"影片类型": ["剧情片", "喜剧"], "字幕": ["法语", "西班牙语"]}}
+    }
+  },
+  "lodge_en": {
+    "title": "Lodge", "summary": "Room plan", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Floor": ["Ground", "Top"], "View": ["Lake", "Forest"]}}
+  },
+  "lodge_zh": {
+    "title": "旅馆", "summary": "房型", "lang": "chi_sim", "mirror": false,
+    "menu": {"fields": {"楼层": ["顶层", "底层"], "窗景": ["森林", "湖泊"]}}
+  },
+  "maze_en": {
+    "title": "Puzzles", "summary": "Maze", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Difficulty": ["Easy", "Hard", "Hard"]}}
+  },
+  "cards_en": {
+    "title": "Magic", "summary": "Trick", "lang": "eng", "mirror": true,
+    "menu": {
+      "Cards": {"fields": {"Suit": ["Clubs", "Hearts"]}},
+      "Override goal": {"fields": {"Prop": ["Wand", "Hat"]}}
+    }
+  }
+}

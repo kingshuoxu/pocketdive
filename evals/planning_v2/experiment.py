@@ -10,33 +10,44 @@ import time
 
 from autonomous import LocalPlanner
 from evals.planning_v1 import blind, dependency, suite
+from persistence import _unique
 
-DATA = Path(__file__).resolve().with_name("data")
-PIN = "95de09f0478a4a8fc77813f635448f22c904fdf582e925d0e9439276dee0ff1c"
-ARMS = ("base", "reference", "matched", "actions", "original", "visible", "ordered", "board", "text")
+DATASETS = {
+    "v2": ("data", "95de09f0478a4a8fc77813f635448f22c904fdf582e925d0e9439276dee0ff1c"),
+    "v3": ("reserve", "4b3e0d60cc1ff6011c0b71822f5aac85b8b6f19ba1d292fbb7745e3e31418280"),
+}
+version = os.environ.get("PD_PLANNING_SET", "v2")
+directory, PIN = DATASETS[version]
+DATA = Path(__file__).resolve().with_name(directory)
+ARMS = ("base", "reference", "matched", "actions", "original", "visible", "ordered", "board", "text", "graph_rules", "flow")
 
 
 def corpus():
     manifest = (DATA / "SHA256SUMS").read_bytes()
     if hashlib.sha256(manifest).hexdigest() != PIN:
-        raise ValueError("v2 manifest changed")
+        raise ValueError("frozen manifest changed")
     files = {}
     for line in manifest.decode().splitlines():
         want, name = line.split()
         raw = (DATA / name).read_bytes()
         if hashlib.sha256(raw).hexdigest() != want:
-            raise ValueError("v2 data changed")
-        files[name] = json.loads(raw)
+            raise ValueError("frozen data changed")
+        files[name] = json.loads(raw, object_pairs_hook=_unique)
+    names = [c["id"] for c in files["cases.json"] + files["dependency.json"]]
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate identifier")
     return files["cases.json"], files["apps.json"], files["dependency.json"]
 
 
 def schedule(arm):
     cases, apps, tasks = corpus()
+    if arm == "flow":
+        return [(c, apps[c["app"]]) for c in cases if c["kind"] in ("explore", "direct")]
     if arm == "text":
         return [(c, apps[c["app"]]) for c in cases if c["kind"] in suite.POS]
     if arm in ("base", "actions", "matched", "reference"):
         return [(c, apps[c["app"]]) for c in cases]
-    result = [] if arm in ("ordered", "board") else [(c, apps[c["app"]]) for c in cases
+    result = [] if arm in ("ordered", "board", "graph_rules") else [(c, apps[c["app"]]) for c in cases
                                                       if c["kind"] == "recover"]
     return result + [(c, None) for c in tasks]
 
@@ -46,9 +57,9 @@ def exercise(arm, c, app, browser, trial):
         return suite.run_one(None, arm, c, app, trial)
     if arm in ("base", "actions", "matched", "reference"):
         return suite.run_one(browser, "actions" if arm == "base" else arm, c, app, trial)
-    if arm == "board":
+    if arm in ("board", "graph_rules"):
         from .board import run_board
-        return run_board(browser, c, trial)
+        return run_board(browser, c, trial, rules=(arm == "graph_rules"))
     if arm == "original":
         planner = LocalPlanner(suite.URL, suite.MODEL, max_calls=11)
     else:
@@ -69,7 +80,7 @@ def collect(arm, path):
         raise ValueError("wrong runtime for this arm")
     with ExitStack() as stack:
         browser = None
-        if arm in ("base", "actions", "matched", "reference", "board"):
+        if arm in ("base", "actions", "matched", "reference", "board", "graph_rules"):
             from playwright.sync_api import sync_playwright
             pw = stack.enter_context(sync_playwright())
             browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN"), headless=True)
@@ -88,6 +99,8 @@ def collect(arm, path):
             except Exception as error:
                 row = dict(infra_error=type(error).__name__)
             emit(dict(row, id=c["id"], trial=trial, seconds=round(time.monotonic()-started, 3)))
+        if suite.runtime_id() != runtime:
+            raise RuntimeError("runtime changed during collection")
         emit(dict(end=key, count=len(matrix)))
 
 

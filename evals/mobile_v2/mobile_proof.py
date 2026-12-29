@@ -149,7 +149,7 @@ def run_trial(case, app, trial, device_args, reopen):
            "--seconds", "240", "--max-steps", "10", "--lang", app["lang"], "--goal", case["goal"]]
     started = time.monotonic()
     row = dict(id=case["id"], kind=case["kind"], lang=app["lang"], trial=trial, requested=False,
-               proposals=[], verified=[], terminal_ocr=[], report={})
+               proposals=[], observations=[], verified=[], terminal_ocr=[], report={})
     with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:
         timer = threading.Timer(310, proc.kill)
@@ -167,6 +167,7 @@ def run_trial(case, app, trial, device_args, reopen):
                     print(json.dumps(dict(challenge=challenge, fields=fields)), file=proc.stdin, flush=True)
                 elif "proposal" in event:
                     row["proposals"].append(event["proposal"])
+                    row["observations"].append(event["observed"])
                 elif "verified_step" in event:
                     row["verified"].append(event["tap"])
                 elif "terminal_readback" in event:

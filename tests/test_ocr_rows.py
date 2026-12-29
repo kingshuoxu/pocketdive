@@ -5,8 +5,8 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from locator import label_hits
-from ocr_fallback import _COMPLETE, _merge, recognize_chinese
-from ocr_rows import _decode, _engine, read_rows
+from ocr_fallback import _COMPLETE, _merge, recognize_chinese, verify_summary_heading
+from ocr_rows import _decode, _engine, _predict, read_rows
 from pocket_dive import AmbiguousVisualTarget, Frame, check_lossless_target, norm
 
 try:
@@ -93,6 +93,47 @@ class LanguageGuard(TestCase):
 
 @skipUnless(np is not None, "requires optional OpenCV and NumPy")
 class RowRecognizer(TestCase):
+    def test_padding_does_not_depend_on_unrelated_rows(self):
+        session = Mock()
+        session.get_inputs.return_value = [SimpleNamespace(name="pixels")]
+        widths = []
+        def run(_, inputs):
+            batch, _, _, width = inputs["pixels"].shape
+            widths.append(width)
+            return [np.tile([[[0, 1]]], (batch, 1, 1))]
+        session.run.side_effect = run
+        crops = [np.zeros((48, w, 3), np.uint8) for w in (220, 460, 112)]
+        self.assertEqual(list(_predict((session, ["", "甲"]), crops, np)), [("甲", 100.)]*3)
+        self.assertEqual(widths, [220, 460, 160])
+
+    def test_weak_english_heading_needs_full_geometry_and_matching_reads(self):
+        rgb = np.full((220, 240, 3), 255, np.uint8)
+        rgb[30:50, 50:110:2] = rgb[100:120, 50:170:2] = 0
+        rgb[30:50, 109] = rgb[100:120, 169] = 0
+        frame = Frame(240, 220, rgb.tobytes())
+        title = token("Profile", 21, w=60)
+        row = dict(token("Fabric: Linen", 95), box=[50, 100, 120, 20])
+        isolated = dict(token("Profile", 91), box=[4, 4, 60, 20])
+        def check(words, pair=("profile", 99), crop=isolated):
+            with patch("ocr_rows.read_rows", return_value={0: pair}):
+                return verify_summary_heading(frame, words, Mock(return_value=[crop]))
+        words = [title, row]
+        verified = check(words)
+        self.assertEqual(verified, [dict(title, confidence=91, readback_only=True), row])
+        args = SimpleNamespace(lang="eng", target_text="Profile", target_region=None)
+        with patch("pocket_dive.ocr", return_value=verified), self.assertRaisesRegex(
+                RuntimeError, "readback-only"):
+            check_lossless_target(args, frame, dict(x=norm(80,240), y=norm(40,220)))
+        for altered in [dict(row, text="Profile"), dict(row, confidence=66),
+                        dict(row, text="Change"), dict(row, text="Fabric: Linen: Silk")]:
+            original = [title, altered]
+            self.assertEqual(check(original), original)
+        for bad in [dict(isolated, confidence=79), dict(isolated, text="Profiles"),
+                    dict(isolated, box=[4, 4, 42, 20])]:
+            self.assertEqual(check(words, crop=bad), words)
+        for bad in [("profiles", 99), ("profile", 89), None]:
+            self.assertEqual(check(words, pair=bad), words)
+
     def test_ctc_never_averages_a_weak_separator(self):
         observations = np.array([[0,.98,0,0], [0,.99,0,0], [.99,0,0,0], [0,.93,0,0],
                                  [0,0,.55,0], [0,0,0,.97]])

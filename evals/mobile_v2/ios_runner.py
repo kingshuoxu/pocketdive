@@ -209,7 +209,8 @@ def run_cases(args, sid, cases, out):
                 raise RuntimeError("missing persistence or forensic readback")
         except Exception as exc:
             row = dict(id=case["id"], trial=trial, kind=case["kind"], success=False,
-                       completed=False, error=type(exc).__name__)
+                       completed=False, error=type(exc).__name__,
+                       detail=str(exc)[:220] if isinstance(exc, (ValueError, RuntimeError)) else None)
         row.update(platform="ios", elapsed=round(time.monotonic() - start, 3))
         emit(row)
         passed += int(row.get("success") is True)

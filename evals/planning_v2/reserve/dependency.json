@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V313", "board": "Study plan", "needs": ["Course", "Department"],
+    "goal": "Set Course to Poetry, Department to Literature, then finish on Study plan.",
+    "options": {"Department": ["Physics", "Literature"], "Course": ["Poetry", "Mechanics"], "Term": ["Spring", "Autumn"]},
+    "want": {"Department": "Literature", "Course": "Poetry"}
+  },
+  {
+    "id": "V314", "board": "选课表", "needs": ["课程", "院系"],
+    "goal": "请把课程设为诗歌，把院系设为文学系，最后停在选课表。",
+    "options": {"学期": ["秋季", "春季"], "课程": ["力学", "诗歌"], "院系": ["文学系", "物理系"]},
+    "want": {"院系": "文学系", "课程": "诗歌"}
+  }
+]

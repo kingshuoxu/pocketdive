@@ -102,7 +102,7 @@ class ActionPlan:
         self.board = None
         self.opened = None
 
-    def _board(self, planner, items):
+    def _board(self, planner, items, *, expected_done=None):
         try:
             title, labels, plan = parse_board(planner.criteria, items)
         except ValueError as error:
@@ -110,7 +110,7 @@ class ActionPlan:
         identity = (title, labels, plan.edges)
         if self.board is not None and identity != self.board:
             raise self.stop("changed dependency board")
-        if plan.done != planner.completed:
+        if plan.done != (planner.completed if expected_done is None else expected_done):
             raise self.stop("inconsistent board readback")
         return identity, plan
 
@@ -288,7 +288,7 @@ class ActionPlan:
 
     def record(self, planner, items, item, after, native):
         keys = [c.text for c in items if planner.criteria.get(c.text) == item.text]
-        self.restored = None
+        restored = None
         if getattr(planner, "dependency_board", False) and self.opened is None:
             identity, plan = self._board(planner, items)
             if (item.text not in plan.ready or not self.next_field(planner, items, item, after)
@@ -299,12 +299,14 @@ class ActionPlan:
         elif len(keys) == 1:
             if self.opened and self.opened != keys[0]:
                 raise self.stop("wrong editor")
+            # Stage the expected state until both observations confirm it.
+            # A rejected transition must leave the last verified editor open.
+            expected_done = planner.completed | {keys[0]}
+            if self.opened and set(planner.criteria) != expected_done:
+                self._board(planner, after, expected_done=expected_done)
+                self._board(planner, native, expected_done=expected_done)
             planner.completed.add(keys[0])
-            if self.opened:
-                self.opened = None
-                if set(planner.criteria) != planner.completed:
-                    self._board(planner, after)
-                    self._board(planner, native)
+            self.opened = None
             phase = "field"
             self.parent = None
         elif item.text in _BACK:
@@ -313,7 +315,7 @@ class ActionPlan:
                 raise self.stop("return did not restore the verified menu")
             self.parent = None
             self.returns += 1
-            self.restored = destination
+            restored = destination
             phase = "return"
         else:
             phase = "navigate"
@@ -322,4 +324,5 @@ class ActionPlan:
                 self.root = self.parent
                 self.heading = min((c for c in items if 80 <= c.y <= 930), key=lambda c: c.y).text
             self.visited.add((self.parent, item.text))
+        self.restored = restored
         self.steps.append({"phase": phase, "label": item.text, "call": planner.calls})

@@ -215,6 +215,15 @@ def validate_contract(raw,goal, *, profile=None):
     return criteria
 
 
+def _action_object(pairs):
+    # A repeated field can overwrite a refusal in the response envelope or
+    # in the model's JSON string. Never resolve the ambiguity by key order.
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise SafeStop("duplicate field in model response")
+    return result
+
+
 class LocalPlanner:
     """Local, fixed DeepSeek or user-selected HTTPS Chat Completions planner."""
     def __init__(self, url, model, vision_model=None, provider="local", max_calls=35,
@@ -320,11 +329,15 @@ class LocalPlanner:
             body=response.read(1_000_001)
         if len(body)>1_000_000:
             raise SafeStop("planner response exceeds bound")
-        parsed=json.loads(body)
+        hook = _action_object if choices is not None else None
+        parsed=json.loads(body, object_pairs_hook=hook)
+        if choices is not None and (not isinstance(parsed, dict)
+                or not isinstance(parsed.get("choices"), list) or len(parsed["choices"]) != 1):
+            raise SafeStop("expected one model action")
         for k,v in parsed.get("usage",{}).items():
             if k in {"prompt_tokens","completion_tokens","total_tokens","prompt_cache_hit_tokens","prompt_cache_miss_tokens"} and type(v) is int and v>=0:
                 self.usage[k]=self.usage.get(k,0)+v
-        return json.loads(parsed["choices"][0]["message"]["content"])
+        return json.loads(parsed["choices"][0]["message"]["content"], object_pairs_hook=hook)
 
     def prepare(self,goal):
         # The deterministic compiler handles complete explicit assignments

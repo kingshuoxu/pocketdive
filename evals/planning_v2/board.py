@@ -42,7 +42,7 @@ def render(c, trial, lang):
     return page.replace("CONFIG", json.dumps(cfg).replace("<", r"\u003c"))
 
 
-def run_board(browser, c, trial):
+def run_board(browser, c, trial, *, rules=False):
     lang = "eng" if c["board"].isascii() else "chi_sim"
     with browser.new_context(viewport=dict(width=720,height=1050), device_scale_factor=1,
                              service_workers="block") as ctx:
@@ -54,7 +54,7 @@ def run_board(browser, c, trial):
         page.goto(ORIGIN)
         if page.evaluate("Object.keys(localStorage).length"):
             raise RuntimeError("nonempty storage")
-        device, planner = BrowserScreen(page, ORIGIN), Observed("actions")
+        device, planner = BrowserScreen(page, ORIGIN), Observed("matched" if rules else "actions")
         planner.dependency_board = True
         proof, messages = {}, []
 

@@ -1,4 +1,4 @@
-"""Optional offline recognizer for bounded, isolated dark-on-light Han rows.
+"""Optional offline recognizer for bounded, isolated dark-on-light text rows.
 
 Only the immutable model is cached. Every observation runs on the current
 pixels. The recognizer never receives a goal, vocabulary hints or an app tree.
@@ -56,16 +56,14 @@ def _decode(scores, alphabet):
 
 def _predict(engine, crops, np):
     session, alphabet = engine
-    # Limit the width and batch independently of the screen's pixel count.
-    # Two 18-character rows fit within 2 x 48 x 896 pixels before inference.
-    for i in range(0, len(crops), 2):
-        rows = crops[i:i+2]
-        batch = np.zeros((len(rows), 3, 48, max(160, *(r.shape[1] for r in rows))), np.float32)
-        for k, row in enumerate(rows):
-            target = batch[k, :, :, :row.shape[1]]
-            target[:] = row[:, :, ::-1].transpose(2, 0, 1)
-            target /= 127.5
-            target -= 1.
+    # Padding to a neighbouring row's width changes the CTC scores of an
+    # otherwise identical crop. Keep the input shape local to this row.
+    for row in crops:
+        batch = np.zeros((1, 3, 48, max(160, row.shape[1])), np.float32)
+        target = batch[0, :, :, :row.shape[1]]
+        target[:] = row[:, :, ::-1].transpose(2, 0, 1)
+        target /= 127.5
+        target -= 1.
         output, = session.run(None, {session.get_inputs()[0].name: batch})
         for scores in output:
             yield _decode(scores, alphabet)
@@ -118,6 +116,7 @@ def read_rows(rgb, boxes, complete, cv2, np):
         if len(reads) == 2:
             text = reads[0][0]
             _, _, w, h = boxes[i]
-            if .75 * len(text) <= w/h <= 1.3 * len(text):
+            min_width = .4 if text.isascii() else .75
+            if min_width * len(text) <= w/h <= 1.3 * len(text):
                 out[i] = text, min(score for _, score in reads)
     return out

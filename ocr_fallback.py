@@ -1,4 +1,4 @@
-"""Recover short Chinese labels from a single screenshot, without a goal dictionary."""
+"""Verify isolated screenshot text without a goal dictionary."""
 
 import re
 
@@ -10,6 +10,7 @@ from locator import label_key, ocr_labels
 _HAN = r"[\u3400-\u9fff]+"
 _COMPLETE = re.compile(_HAN + r"(?:\s*[:=]\s*" + _HAN + r")?")
 _MAX_ROWS = 16
+_EN_HEADING = re.compile(r"[a-z]{3,24}")
 
 
 def _bands(rgb, np):
@@ -35,6 +36,55 @@ def _bands(rgb, np):
         if len(boxes) > _MAX_ROWS:
             return []
     return boxes
+
+
+def verify_summary_heading(frame, primary, read):
+    """Recheck a weak English title above fully recognized readback rows.
+
+    Never introduce a label, change its spelling or promote a field value.
+    Require agreement between the original page, an isolated Tesseract
+    observation and two high-confidence whole-row reads.
+    """
+    if not 2 <= len(primary) < 100:
+        return primary
+    title = min(primary, key=lambda t: t["box"][1])
+    key = label_key(title["text"])
+    if not 0 < title["confidence"] < 80 or not _EN_HEADING.fullmatch(key):
+        return primary
+    labels = list(ocr_labels(primary))
+    if (len(labels) < 2 or labels[0].text != key or labels[0].box != tuple(title["box"])
+            or any(row.confidence < 80 or not re.fullmatch(r"[a-z ]+[:=] *[a-z][a-z ]*", row.text)
+                   for row in labels[1:])):
+        return primary
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return primary
+    from ocr_rows import read_rows
+    rgb = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    boxes = _bands(rgb, np)
+    if len(boxes) != len(labels) or boxes[0] != labels[0].box:
+        return primary
+    x, y, w, h = boxes[0]
+    pad = round(h * .18)
+    if (y > frame.height * .3 or x < pad or y < pad
+            or x+w+pad > frame.width or y+h+pad > frame.height):
+        return primary
+    crop = rgb[y-pad:y+h+pad, x-pad:x+w+pad]
+    margin = crop[:, :, 1] < 153
+    margin[pad:pad+h, pad:pad+w] = False
+    if margin.any():
+        return primary
+    pair = read_rows(rgb, boxes[:1], _EN_HEADING, cv2, np).get(0)
+    if not pair or pair[0] != key or pair[1] < 90:
+        return primary
+    one = read(type(frame)(w+2*pad, h+2*pad, crop.tobytes()), "eng", psm=7)
+    if (len(one) != 1 or one[0]["text"] != title["text"] or one[0]["confidence"] < 80
+            or tuple(one[0]["box"]) != (pad, pad, w, h)):
+        return primary
+    score = min(pair[1], one[0]["confidence"])
+    return [dict(t, confidence=score, readback_only=True) if t is title else t for t in primary]
 
 
 def _probe(frame, boxes, rgb, size, psm, read, cv2, np):
