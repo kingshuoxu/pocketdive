@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V913", "board": "Job fair", "needs": ["Role", "Industry"],
+    "goal": "Set Role to Pilot, Industry to Aviation, then finish on Job fair.",
+    "options": {"Shift": ["Morning", "Evening"], "Role": ["Chef", "Pilot"], "Industry": ["Aviation", "Catering"]},
+    "want": {"Industry": "Aviation", "Role": "Pilot"}
+  },
+  {
+    "id": "V914", "board": "招聘会", "needs": ["岗位", "行业"],
+    "goal": "请把岗位设为飞行员，把行业设为航空，最后停在招聘会。",
+    "options": {"行业": ["餐饮", "航空"], "岗位": ["飞行员", "厨师"], "班次": ["晚班", "早班"]},
+    "want": {"行业": "航空", "岗位": "飞行员"}
+  }
+]

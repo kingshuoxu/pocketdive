@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [v2, v3, v4, v5, v6, v7, v8]
+        suite: [v2, v3, v4, v5, v6, v7, v8, v9]
     env:
       PD_PLANNING_SET: ${{ matrix.suite }}
     runs-on: ubuntu-24.04

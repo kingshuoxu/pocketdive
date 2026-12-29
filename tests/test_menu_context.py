@@ -49,3 +49,31 @@ class MenuContextTest(TestCase):
             self.assertEqual(list(state["pending"].items()), [("scale","major"),("pitch","sharp")])
             self.assertEqual(state["menu"], ["minor","major"])
             self.assertEqual(list(planner.criteria), ["pitch","scale"])
+
+    def test_detour_history_cannot_split_the_current_field_from_its_options(self):
+        for target, alternate in (("窄边", "宽边"), ("宽边", "窄边")):
+            planner = LocalPlanner("http://127.0.0.1:8080/v1", "local", model_actions=True)
+            planner.prepare(f"墨色选蓝色，边距选{target}，最后停在样张。")
+            plan = planner.actions
+            trail = ["素材", "返回", "排版"]
+            plan.steps.extend({"label": label, "phase": phase} for label, phase in
+                              zip(trail, ["navigate", "return", "navigate"]))
+            rows = [Candidate(i+1, t, 450, 125+i*170)
+                    for i, t in enumerate(["边距", "窄边", "宽边"])]
+            for choice in (target, alternate, ""):
+                with self.subTest(target=target, choice=choice), patch.object(
+                        planner, "_call", return_value={"choice":choice}) as model:
+                    if choice == target:
+                        self.assertEqual(plan.choose(planner, rows)[1].text, target)
+                    else:
+                        with self.assertRaises(SafeStop):
+                            plan.choose(planner, rows)
+                    model.assert_called_once()
+                    state = json.loads(model.call_args.args[1])
+                    self.assertEqual(list(state), ["recent","pending","visible_fields","menu"])
+                    self.assertEqual(state["recent"], trail)
+                    self.assertEqual(list(state["pending"].items()), [("边距",target),("墨色","蓝色")])
+                    self.assertEqual(state["visible_fields"], ["边距"])
+                    self.assertEqual(model.call_args.kwargs["choices"], ["窄边","宽边"])
+                    self.assertEqual(len(plan.steps), 3)
+                    self.assertFalse(planner.completed)

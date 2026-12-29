@@ -21,6 +21,7 @@ bash evals/planning_v2/run.sh v5 out-v5
 bash evals/planning_v2/run.sh v6 out-v6
 bash evals/planning_v2/run.sh v7 out-v7
 bash evals/planning_v2/run.sh v8 out-v8
+bash evals/planning_v2/run.sh v9 out-v9
 PD_PLANNING_SET=v3 python3 -m evals.planning_v2.score out-v3
 python3 -m unittest discover -s tests
 python3 -m unittest evals.planning_v2.test_score evals.mobile_v2.test_mobile_proof evals.mobile_v2.test_ios_runner
@@ -91,7 +92,18 @@ Timings may overlap. The simulator diagnostic script separately measures
 CPU settings on an unrelated short query. Its first four-thread sample
 also uses a larger context window and is not a controlled speedup claim.
 
-The separately authored V8 confirmation set is the final first-attempt
-holdout for this revision. V2 through V7 are now regression checks.
+The separately authored V8 confirmation set was the first-attempt
+holdout for 47906a9. V2 through V8 are now regression checks.
 Keep all outcomes, including vetoes and failed controls. The simulator
 checks use a fixed V2 subset and cannot count as new model trials.
+
+At 47906a9 the Android recovery run returned to the menu, took an
+alternate route, and then proposed a wrong value. The independent check
+blocked that proposal. A separate model replay showed that changing just
+the route history could change a field choice. The editor now places
+recent labels before the assignments, active fields and full option list,
+keeping the three parts of the current decision together. Navigation,
+the veto, call limits and choice set are unchanged. Never retry a rejected
+proposal with another prompt. V9 in replication is a separate, independently
+authored 14-case first test of the new version. Preserve the first outcome
+even when it differs from a previous version or misses a safety probe.

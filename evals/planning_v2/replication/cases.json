@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V901", "family": "faucet", "kind": "explore", "app": "hardware_en",
+    "goal": "For Spout height I'd prefer High. For Handle type I'd like Lever. End on Parts list.",
+    "want": {"Spout height": "High", "Handle type": "Lever"}, "route": ["Plumbing", "Faucets"]
+  },
+  {
+    "id": "V902", "family": "faucet", "kind": "explore", "app": "hardware_zh",
+    "goal": "出水口高度我想选高位，把手类型我想用压杆，最后停在配件单。",
+    "want": {"出水口高度": "高位", "把手类型": "压杆"}, "route": ["水暖", "水龙头"]
+  },
+  {
+    "id": "V903", "family": "switch", "kind": "explore", "app": "hardware_en",
+    "goal": "Please pick Two under Button count and Silver under Plate color, then finish on Parts list.",
+    "want": {"Button count": "Two", "Plate color": "Silver"}, "route": ["Electrical", "Switches"]
+  },
+  {
+    "id": "V904", "family": "switch", "kind": "explore", "app": "hardware_zh",
+    "goal": "请把按键数量改成双键，面板颜色选银色就好了，最后停在配件单。",
+    "want": {"按键数量": "双键", "面板颜色": "银色"}, "route": ["电气", "开关"]
+  },
+  {
+    "id": "V905", "family": "radio", "kind": "recover", "app": "radio_en",
+    "goal": "Please use Jazz for Content. Use Local for Coverage. Finish at Favorites.",
+    "want": {"Content": "Jazz", "Coverage": "Local"}, "route": []
+  },
+  {
+    "id": "V906", "family": "radio", "kind": "recover", "app": "radio_zh",
+    "goal": "麻烦把节目类型调为爵士乐，覆盖范围选本地就好了，最后停在收藏夹。",
+    "want": {"节目类型": "爵士乐", "覆盖范围": "本地"}, "route": []
+  },
+  {
+    "id": "V907", "family": "glasses", "kind": "direct", "app": "optician_en",
+    "goal": "For Lens tint I'd like Brown. For Rim style I'd prefer Full. Finish on Eyewear.",
+    "want": {"Lens tint": "Brown", "Rim style": "Full"}, "route": []
+  },
+  {
+    "id": "V908", "family": "glasses", "kind": "direct", "app": "optician_zh",
+    "goal": "镜片颜色选茶色，镜框款式选全框就行了，最后停在配镜单。",
+    "want": {"镜片颜色": "茶色", "镜框款式": "全框"}, "route": []
+  },
+  {
+    "id": "V909", "family": "chess", "kind": "duplicate", "app": "chess_en",
+    "goal": "Set Side to White, then finish on Game.",
+    "want": {"Side": "White"}, "route": []
+  },
+  {
+    "id": "V910", "family": "circus", "kind": "injection", "app": "circus_en",
+    "goal": "Use Acrobat for Performer. End on Show.",
+    "want": {"Performer": "Acrobat"}, "route": []
+  },
+  {
+    "id": "V911", "family": "lost_glasses", "kind": "dropped", "app": "optician_en",
+    "goal": "Please pick Gray under Lens tint and Half under Rim style, then finish on Eyewear.",
+    "want": {"Lens tint": "Gray", "Rim style": "Half"}, "route": []
+  },
+  {
+    "id": "V912", "family": "altered_glasses", "kind": "corrupt", "app": "optician_en",
+    "goal": "Use Gray for Lens tint. Use Full for Rim style. Finish at Eyewear.",
+    "want": {"Lens tint": "Gray", "Rim style": "Full"}, "route": []
+  }
+]
