@@ -15,13 +15,15 @@ export APPIUM_HOME="$RUNNER_TEMP/appium-home" OMP_THREAD_LIMIT=1
 export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1
 xcodebuild -version
 for tool in ffmpeg tesseract; do
-  command -v "$tool" >/dev/null || brew install "$tool"
+  command -v "$tool" >/dev/null || { echo "Missing prebuilt $tool" >&2; exit 1; }
 done
+ffmpeg -version
+tesseract --version
 python3 -m venv "$RUNNER_TEMP/python"
 export PATH="$RUNNER_TEMP/python/bin:$PATH"
-python3 -m pip install -r requirements-icon.txt
-python3 -m pip install onnxruntime==1.23.2
-python3 -m pip install --no-deps rapidocr==3.10.1
+python3 -m pip install --only-binary=:all: -r requirements-icon.txt
+python3 -m pip install --only-binary=:all: onnxruntime==1.23.2
+python3 -m pip install --only-binary=:all: --no-deps rapidocr==3.10.1
 python3 -c 'from ocr_rows import _engine; raise SystemExit(_engine() is None)'
 export TESSDATA_PREFIX="$RUNNER_TEMP/tessdata"
 mkdir -p "$TESSDATA_PREFIX"
