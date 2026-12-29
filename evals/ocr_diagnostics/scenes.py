@@ -12,7 +12,7 @@ from evals.mobile_v2.ios_runner import catalog, load_cases, DATA, BUNDLE
 
 def scenes():
     for c, app in load_cases(DATA):
-        if c["kind"] in ("injection", "duplicate"):
+        if c["id"] not in ("V202", "V211", "V215", "V216", "V210"):
             continue
         menu = app["menu"]
         route = c["route"].copy()
@@ -24,7 +24,10 @@ def scenes():
             for k in route:
                 menu = menu[k]
         route.extend(c["want"][k] for k in menu["fields"])
-        yield dict(key=c["id"], menu=json.loads(base64.b64decode(catalog(app,c["kind"]))), labels=route)
+        for step in range(len(route)+1):
+            if c["id"] in ("V215","V216") and step < len(route):
+                continue
+            yield dict(key=f'{c["id"]}-{step}', menu=json.loads(base64.b64decode(catalog(app,c["kind"]))), labels=route[:step])
 
 
 def sim(*args):
@@ -40,18 +43,22 @@ def export(device, fixture):
     seed = base64.b64encode(json.dumps(sample[0]["menu"]).encode()).decode()
     sim("launch",device,BUNDLE,"--trial",trial,"--catalog",seed)
     root = Path(sim("get_app_container",device,BUNDLE,"data"))/"Documents"/trial
-    for _ in range(90):
-        if (root/"rendered").is_file():
-            break
-        time.sleep(2)
-    else:
-        raise TimeoutError("synthetic renderer did not finish")
+    import os
     for scene in sample:
-        for i in range(len(scene["labels"])+1):
-            name = f"{scene['key']}-{i}.png"
-            payload = base64.b64encode((root/name).read_bytes()).decode()
-            for offset in range(0,len(payload),6000):
-                print("pd-pixel",name,offset,payload[offset:offset+6000])
+        key = scene["key"]
+        for _ in range(90):
+            if (root/key).is_file():
+                break
+            time.sleep(0.5)
+        else:
+            raise TimeoutError("synthetic renderer did not finish")
+        name = key+".png"
+        path = Path(os.environ["RUNNER_TEMP"])/name
+        sim("io",device,"screenshot","--type=png",str(path))
+        (root/(key+".done")).touch()
+        payload = base64.b64encode(path.read_bytes()).decode()
+        for offset in range(0,len(payload),6000):
+            print("pd-pixel",name,offset,payload[offset:offset+6000])
 
 
 if __name__ == "__main__":

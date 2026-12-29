@@ -48,3 +48,27 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           python3 -u -m evals.ocr_diagnostics.scenes "$udid" "$fixture"
+          # Compare local inference under different CPU allocations. Never
+          # use scored tasks for this diagnostic or cache any decisions.
+          echo "CPU count $(sysctl -n hw.ncpu)"
+          sysctl hw.memsize
+          PD_SIMULATOR_CPU=ios bash tools/start_local_planner.sh > "$tmp/planner-4.log" 2>&1 &
+          planner=$!
+          for threads in 4 1 2; do
+            if [[ "$threads" != 4 ]]; then
+              dir="$RUNNER_TEMP/pocket-model"
+              server=$(find "$dir" -type f -name llama-server | head -1)
+              "$server" --poll 0 --poll-batch 0 --no-mmap -m "$dir/model.gguf" --alias local-qwen --host 127.0.0.1 --port 8080 --ctx-size 2048 --threads "$threads" --threads-batch "$threads" --n-gpu-layers 0 --parallel 1 > "$tmp/planner-$threads.log" 2>&1 &
+              planner=$!
+            fi
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner" || { tail -20 "$tmp/planner-$threads.log"; exit 1; }
+              sleep 2
+            done
+            curl -fsS --max-time 150 -H 'Content-Type: application/json' -d '{"model":"local-qwen","temperature":0,"max_tokens":12,"messages":[{"role":"system","content":"Choose one suitable word from the offered list and copy it."},{"role":"user","content":"Select a color. Options are red, square and round. Respond with a single word."}]}' http://127.0.0.1:8080/v1/chat/completions || true
+            kill "$planner" || true
+            wait "$planner" || true
+            echo "pd-threads $threads"
+            grep -E 'eval time|system_info|CPU :|total time|n_threads' "$tmp/planner-$threads.log" | tail -10 || true
+          done
