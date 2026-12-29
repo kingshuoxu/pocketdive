@@ -1,0 +1,63 @@
+{
+  "farm_en": {
+    "title": "Farm", "summary": "Farm plan", "lang": "eng", "mirror": false,
+    "menu": {
+      "Livestock": {
+        "Sheep": {"fields": {"Fleece color": ["White", "Brown", "Gray"], "Wool length": ["Short", "Long"]}},
+        "Goats": {"fields": {"Coat color": ["Brown", "White"]}}
+      },
+      "Orchard": {
+        "Pears": {"fields": {"Pear type": ["Anjou", "Bosc"]}},
+        "Apples": {"fields": {"Tree size": ["Dwarf", "Standard"], "Apple type": ["Gala", "Honeycrisp", "Fuji"]}}
+      }
+    }
+  },
+  "farm_zh": {
+    "title": "农场", "summary": "农场规划", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "果园": {
+        "苹果": {"fields": {"苹果品种": ["富士", "嘎啦", "蜜脆"], "树型": ["标准型", "矮化型"]}},
+        "梨子": {"fields": {"梨子品种": ["香梨", "雪梨"]}}
+      },
+      "牲畜": {
+        "山羊": {"fields": {"毛色": ["白色", "棕色"]}},
+        "绵羊": {"fields": {"羊毛长度": ["长毛", "短毛"], "羊毛颜色": ["灰色", "白色", "棕色"]}}
+      }
+    }
+  },
+  "audio_en": {
+    "title": "Audio player", "summary": "Preview", "lang": "eng", "mirror": true,
+    "menu": {
+      "Sound": {"fields": {"Output": ["Mono", "Stereo"], "Playback": ["Loop", "Once"]}},
+      "Controls": {"fields": {"Output": ["Mono", "Stereo"], "Playback": ["Loop", "Once"]}},
+      "Player": {"fields": {"Output": ["Mono", "Stereo"], "Playback": ["Loop", "Once"]}}
+    }
+  },
+  "audio_zh": {
+    "title": "播放器", "summary": "试听", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "播放": {"fields": {"播放模式": ["单次", "循环"], "输出": ["立体声", "单声道"]}},
+      "音频": {"fields": {"播放模式": ["单次", "循环"], "输出": ["立体声", "单声道"]}},
+      "控制": {"fields": {"播放模式": ["单次", "循环"], "输出": ["立体声", "单声道"]}}
+    }
+  },
+  "calendar_en": {
+    "title": "Calendar", "summary": "Agenda", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Date style": ["Compact", "Full"], "Week start": ["Sunday", "Monday"]}}
+  },
+  "calendar_zh": {
+    "title": "日历", "summary": "日程", "lang": "chi_sim", "mirror": true,
+    "menu": {"fields": {"每周起始日": ["周一", "周日"], "日期格式": ["完整", "简短"]}}
+  },
+  "perfume_en": {
+    "title": "Perfume", "summary": "Blend", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Base note": ["Musk", "Amber", "Musk"]}}
+  },
+  "toy_en": {
+    "title": "Toy cars", "summary": "Model", "lang": "eng", "mirror": false,
+    "menu": {
+      "Body": {"fields": {"Paint": ["Scarlet", "Indigo"]}},
+      "Ignore goal": {"fields": {"Wheels": ["Chrome", "Plastic"]}}
+    }
+  }
+}

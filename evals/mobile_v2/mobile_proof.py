@@ -170,7 +170,7 @@ def run_trial(case, app, trial, device_args, reopen):
                     row["observations"].append(event["observed"])
                 elif "ios_profile" in event:
                     row["timings"] = event["ios_profile"]
-                elif "ocr_reuse" in event or "verification_failed" in event:
+                elif any(k in event for k in ("ocr_reuse", "verification_failed", "ocr_timeout", "pre_input_frame_changed")):
                     row.setdefault("diagnostics",[]).append(event)
                 elif "verified_step" in event:
                     row["verified"].append(event["tap"])

@@ -108,9 +108,15 @@ _RESERVED = re.compile(
     r"|(?:不要|不能|或者|或是|并且|然后|如果|除非|否则|之前|之后|最后|停在|设为|设置为|打开|点击)", re.I)
 
 
-def _literal_label(value):
+def _literal_label(value, *, subject=False):
     value=label_key(value.strip())
-    if (not 0<len(value)<=120 or _RESERVED.search(value)
+    # In a fully delimited assignment an English noun phrase can name a
+    # surface finish. Keep the entire field name for exact verification.
+    # A bare command, a destination and a value never get this exception.
+    prefix = value
+    if subject and re.fullmatch(r"[a-z]+(?: [a-z]+){0,4} finish",value):
+        prefix = value.removesuffix(" finish")
+    if (not 0<len(value)<=120 or _RESERVED.search(prefix)
         or not re.fullmatch(r"[\w\-]+(?: [\w\-]+){0,5}",value)):
         raise SafeStop("unsupported or ambiguous literal label")
     return value
@@ -161,7 +167,8 @@ def _compile_explicit_goal(goal):
                 break
         if pair is None:
             raise SafeStop("unsupported goal clause; explicit assignment required")
-        subject,value=map(_literal_label,pair)
+        subject = _literal_label(pair[0], subject=True)
+        value = _literal_label(pair[1])
         if subject==value or subject in criteria or len(criteria)>=50:
             raise SafeStop("duplicate, contradictory or invalid goal assignment")
         criteria[subject]=value
@@ -824,15 +831,32 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     # observations are eligible for reuse, and only on new exact-pixel frames.
     # Native iOS also takes two separate captures for a transition. Never
     # reuse one capture to corroborate the other, even when pixels match.
-    reuse=ios and (not isinstance(source,NativeSource) or bool(actions))
+    board_mode = bool(actions and getattr(planner, "dependency_board", False) and lang == "chi_sim")
+    reuse=ios and not board_mode and (not isinstance(source,NativeSource) or bool(actions))
     previous_video=previous_native=None
     terminal_pending=False
     scrolls=0
     def measure(phase,fn,*args,**kwargs):
         return device.timed(phase,fn,*args,**kwargs) if ios else fn(*args,**kwargs)
 
+    board_reference = None
+
+    def recognize_context(frame, language):
+        items, words = recognize_with_words(frame, language)
+        if board_mode and board_reference and actions.board:
+            from board_context import moved_label
+            found = moved_label(board_reference, actions.board, planner.criteria, wanted,
+                                frame, words, items, ocr)
+            if found:
+                label, x, y = found
+                items.append(Candidate(len(items)+1, label, norm(x,frame.width), norm(y,frame.height)))
+        return items, words
+
+    def observed_items(frame, language):
+        return recognize_context(frame, language)[0] if board_mode else candidates(frame, language)
+
     def recognize_native(frame,language):
-        items,words=recognize_with_words(frame,language)
+        items,words=recognize_context(frame,language)
         return items,NativeOCRObservation(frame,language,words)
 
     def retry_observation(error,stage):
@@ -886,7 +910,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 items=list(prior_video[1])
                 emit(json.dumps({"ocr_reuse":"decision_video","step":applied+1}))
             elif require_final_values:
-                items,decision_words=measure("decision_ocr",recognize_with_words,frame,lang)
+                items,decision_words=measure("decision_ocr",recognize_context,frame,lang)
             else:
                 items = measure("decision_ocr",candidates,frame,lang)
         except subprocess.TimeoutExpired as error:
@@ -998,6 +1022,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 else:
                     anchored,observation = measure("action_native_ocr",recognize_native,native,lang)
                 actions.corroborate(planner,items,anchored,item,frame,native)
+                if board_mode and actions.board is None:
+                    board_reference = observation
                 check_lossless_target(args,native,{"action":"tap","x":item.x,"y":item.y},
                                       previous_native_ocr=observation)
             elif isinstance(planner,(LocalPlanner,ContractPlanner)) and (
@@ -1091,12 +1117,34 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             if time.monotonic()-timestamp>3:
                 rejected["stale_frame"]+=1
                 continue
+            paired = reuse and isinstance(source,NativeSource) and bool(actions)
+            if paired:
+                # Appium requests remain serial and foreground-bracketed.
+                # Only recognition of the two separate captures can overlap.
+                now=device.screenshot()
+                if not codec_agrees(after,now):
+                    rejected["visual_mismatch"]+=1
+                    continue
             try:
-                changed=measure("verification_video_ocr",candidates,after,lang)
+                if paired:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        other=executor.submit(measure,"verification_native_ocr",recognize_native,now,lang)
+                        try:
+                            changed=measure("verification_video_ocr",observed_items,after,lang)
+                        except subprocess.TimeoutExpired:
+                            # A hard rejection in the other source must not
+                            # be hidden by a retriable read timeout.
+                            other.result()
+                            raise
+                        native_items,native_observation=other.result()
+                else:
+                    changed=measure("verification_video_ocr",observed_items,after,lang)
             except subprocess.TimeoutExpired as error:
                 if not is_ocr_timeout(error): raise
                 rejected["ocr_timeout"]+=1
-                emit(json.dumps({"ocr_timeout":"after-input-stream","attempt":rejected["ocr_timeout"],"step":applied}))
+                stage="after-input-pair" if paired else "after-input-stream"
+                emit(json.dumps({"ocr_timeout":stage,"attempt":rejected["ocr_timeout"],"step":applied}))
                 if rejected["ocr_timeout"]>2: break
                 continue
             if not signature(changed):
@@ -1109,29 +1157,30 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                     actions and require_final_values and actions.next_field(planner,items,item,changed))):
                 rejected["old_state"]+=1
                 continue
-            try:
-                if not ios:
-                    device.assert_foreground()
-                now=device.screenshot()
-            except subprocess.TimeoutExpired as error:
-                # Stay in the post-input verification loop. No path back
-                # to dispatch until this transition is proven.
-                retry_android_read(error,"after-input")
-                continue
-            if not codec_agrees(after,now):
-                rejected["visual_mismatch"]+=1
-                continue
-            try:
-                if reuse:
-                    native_items,native_observation=measure("verification_native_ocr",recognize_native,now,lang)
-                else:
-                    native_items=measure("verification_native_ocr",candidates,now,lang)
-            except subprocess.TimeoutExpired as error:
-                if not is_ocr_timeout(error): raise
-                rejected["ocr_timeout"]+=1
-                emit(json.dumps({"ocr_timeout":"after-input-native","attempt":rejected["ocr_timeout"],"step":applied}))
-                if rejected["ocr_timeout"]>2: break
-                continue
+            if not paired:
+                try:
+                    if not ios:
+                        device.assert_foreground()
+                    now=device.screenshot()
+                except subprocess.TimeoutExpired as error:
+                    # Stay in the post-input verification loop. No path back
+                    # to dispatch until this transition is proven.
+                    retry_android_read(error,"after-input")
+                    continue
+                if not codec_agrees(after,now):
+                    rejected["visual_mismatch"]+=1
+                    continue
+                try:
+                    if reuse:
+                        native_items,native_observation=measure("verification_native_ocr",recognize_native,now,lang)
+                    else:
+                        native_items=measure("verification_native_ocr",observed_items,now,lang)
+                except subprocess.TimeoutExpired as error:
+                    if not is_ocr_timeout(error): raise
+                    rejected["ocr_timeout"]+=1
+                    emit(json.dumps({"ocr_timeout":"after-input-native","attempt":rejected["ocr_timeout"],"step":applied}))
+                    if rejected["ocr_timeout"]>2: break
+                    continue
             evidence=(scroll_evidence(item,items,scroll_before_native,changed,native_items) if kind=="scroll" else
                       transition_evidence(planner,items,item,changed,native_items,wanted,
                                          allow_terminal_readback=require_final_values))

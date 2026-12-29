@@ -114,3 +114,23 @@ last glyph is treated as a segmentation error only with a reliable key
 and separator, matching packed readings, and fresh native checks on both
 the suffix and the entire relation. An intact competing value is never
 overridden.
+
+On an explicitly enabled Chinese dependency board, a status row can
+shift an unrelated label vertically. The controller can restore read-only
+context for one non-goal control when the heading, dependency edges and
+all other controls agree, the full glyph crop and its margins are unique
+and byte-identical, and two new native reads and two neural crops each
+score at least 90. This cannot supply a requested field, value or terminal.
+The raw words, foreground and exact target checks stay intact.
+
+A truncated prefix that visibly cuts through the next character can be
+reconsidered only when the cell gap and multiple intersecting strokes
+are measurable. Two packed reads must show the full line and independent
+crops at native resolution must confirm it. Duplicate checks still apply.
+
+For a Chinese heading where a single TSV character spans several cells,
+the nested boxes, gaps, twice-confirmed full title and source pixels must
+support the same text. It is never a gesture target. A clipped state value
+needs exact agreement on both native whole-line and isolated suffix reads.
+For all headings, attached antialiasing can affect a one-pixel margin.
+Do not use a recovered heading to authorize a tap.

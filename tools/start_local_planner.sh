@@ -18,8 +18,8 @@ test -x "$server"
 export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
 # Only the cloud iOS smoke harness opts into eager loading. Keep inference
 # on loopback and avoid spinning idle threads while XCTest owns the CPU.
-set --
+set -- --threads 4
 if [[ "${PD_SIMULATOR_CPU:-}" == ios && "$(uname -s)" == Darwin ]]; then
-  set -- --no-mmap --poll 0 --poll-batch 0
+  set -- --threads 2 --threads-batch 2 --no-mmap --poll 0 --poll-batch 0
 fi
-exec "$server" "$@" -m "$dir/model.gguf" --alias local-qwen --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 4 --n-gpu-layers 0 --parallel 1
+exec "$server" "$@" -m "$dir/model.gguf" --alias local-qwen --host 127.0.0.1 --port 8080 --ctx-size 4096 --n-gpu-layers 0 --parallel 1

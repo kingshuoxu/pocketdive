@@ -2,9 +2,10 @@
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
-from ocr_fallback import (_attached_edge, _confirm_splits, _merge, _nested_boxes, _nested_value,
-                          _recheck_edges, _segmentation_error, _source_confirmation,
-                          _verify_han_title)
+from ocr_fallback import (_attached_edge, _clipped_state, _confirm_splits, _cut_last_glyph,
+                          _merge, _nested_boxes,
+                          _nested_value, _recheck_edges, _segmentation_error, _source_confirmation,
+                          _verify_erased_values, _verify_han_title)
 from pocket_dive import Frame, norm
 
 try:
@@ -102,17 +103,21 @@ class SourceProof(TestCase):
         self.rgb[50:70, 120] = 255
         box = (40, 50, 100, 20)
 
-        def observe(suffix="晴天", full="晴天", separator="=", score=92, key_score=89):
+        def observe(suffix="晴天", full="晴天", separator="=", score=92, key_score=89,
+                    value_score=40, strict=False):
             def relation(pad):
                 return [word("天气", key_score, pad, 40), word(separator, 96, pad+45, 10),
-                        word(full, 40, pad+60, 40)]
+                        word(full, value_score, pad+60, 40)]
             read = Mock(side_effect=[[word(suffix, score, 2, 40)],
                                      [word(suffix, score, 4, 40)], relation(2), relation(4)])
             with patch("ocr_rows.read_rows", side_effect=[{0: ("天气=晴天", 94)},
                                                           {0: ("晴天", 93)}]):
-                return _source_confirmation(self.frame, self.rgb, box, "天气=晴天", read, cv2, np)
+                return _source_confirmation(self.frame, self.rgb, box, "天气=晴天", read, cv2, np,
+                                            require_full=strict)
 
         self.assertEqual(observe(), 89)
+        self.assertIsNone(observe(strict=True))
+        self.assertEqual(observe(strict=True, value_score=86), 86)
         for change in (dict(suffix="阴天"), dict(full="阴天"), dict(score=79),
                        dict(key_score=79), dict(separator=":")):
             self.assertIsNone(observe(**change))
@@ -225,3 +230,170 @@ class SourceProof(TestCase):
             duplicate = dict(word(label, 0, 40, 40), box=[40, 105, 40, 20])
             with self.assertRaisesRegex(RuntimeError, "duplicate"):
                 check(extra=[duplicate])
+
+    def test_cut_prefix_requires_intercell_gap_crossed_strokes_and_complete_reads(self):
+        box = (40, 50, 60, 20)
+        ink = np.ones((20, 60), bool)
+        ink[:, [19, 20, 39, 40]] = False
+        text = "咖啡杯"
+        def check(prefix="咖啡", width=45, other=text, first=90, second=45):
+            return _cut_last_glyph([word(prefix, 88, 40, width)], text, box,
+                                   [(text, first), (other, second)], ink, np)
+        self.assertTrue(check())
+        for opts in (dict(width=40), dict(width=52), dict(prefix="咖色"), dict(other="咖啡机"),
+                     dict(first=77), dict(second=0)):
+            self.assertFalse(check(**opts))
+        ink[:, 39:41] = True
+        self.assertFalse(check())
+        ink[:, 39:41] = False
+        ink[1:, 46] = False
+        self.assertFalse(check())
+
+    def test_cut_prefix_does_not_override_source_or_hide_a_duplicate(self):
+        self.rgb[50:70, 40:100] = 0
+        self.rgb[50:70, [59, 60, 79, 80]] = 255
+        boxes = [self.boxes[0], (40, 50, 60, 20)]
+        def observe(*, native=88, alternate="咖啡杯", extra=()):
+            row = [word("咖啡", 94, 40, 45), *extra]
+            probes = [{1: ("咖啡杯", 93)}, {1: (alternate, 57)}]
+            pairs = {1: ("咖啡杯", 98)}
+            with patch("ocr_fallback._source_confirmation", return_value=native):
+                remaining, confirmed, blocked = _confirm_splits(
+                    self.frame, row, boxes, self.rgb, probes, pairs, set(), Mock(), cv2, np)
+            return remaining, confirmed, blocked
+        self.assertEqual(observe(), ([], {1: "咖啡杯"}, {"咖啡"}))
+        self.assertFalse(observe(native=None)[1])
+        self.assertFalse(observe(alternate="咖啡机")[1])
+        for text in ("咖啡", "咖啡杯"):
+            duplicate = dict(word(text, 12, 40, 60), box=[40, 120, 60, 20])
+            with self.assertRaisesRegex(RuntimeError, "duplicate"):
+                observe(extra=[duplicate])
+
+    def test_state_truncation_requires_a_real_gap_and_a_reliable_value_prefix(self):
+        box = (40, 50, 100, 20)
+        ink = np.ones((20, 100), bool)
+        row = [word("大", 57, 40, 20), word("气", 94, 61, 19), word("=", 96, 85, 10),
+               word("晴", 95, 100, 20)]
+
+        def check(words):
+            return _clipped_state(words, "天气=晴天", box, ink, np)
+
+        self.assertFalse(check(row))
+        ink[:, 79:82] = False
+        self.assertTrue(check(row))
+        for i, change in [(0, dict(confidence=80)), (1, dict(text="温")), (1, dict(confidence=79)),
+                          (2, dict(text=":")), (2, dict(confidence=79)), (3, dict(confidence=79)),
+                          (3, dict(text="阴")), (3, dict(box=[100, 50, 39, 20])),
+                          (3, dict(line=["other"]))]:
+            altered = row.copy()
+            altered[i] = dict(row[i], **change)
+            self.assertFalse(check(altered))
+
+    def test_exact_state_recheck_is_read_only_and_preserves_field_duplicates(self):
+        boxes = [(40, 50, 100, 20)]
+        row = [word("大", 57, 40, 20), word("气", 94, 61, 19), word("=", 96, 85, 10),
+               word("晴", 95, 100, 20)]
+        self.rgb[56:60, 85:95] = 0
+        self.rgb[50:70, 100:140] = 0
+        self.rgb[:, 120] = 255
+        self.rgb[70, 58] = 0
+
+        def check(extra=(), probe=None, native=88):
+            page = [*row, *extra]
+            probes = [{0: (probe, 85)}] if probe else []
+            with patch("ocr_rows.read_rows", return_value={0: ("天气=晴天", 97)}), patch(
+                    "ocr_fallback._source_confirmation", return_value=native) as verify:
+                clipped = _recheck_edges(self.rgb, boxes, {}, probes, page, cv2, np)
+                result = _verify_erased_values(self.frame, self.rgb, boxes, page, page, {},
+                                               probes, Mock(), norm, cv2, np, clipped=clipped)
+                if verify.called:
+                    self.assertTrue(verify.call_args.kwargs["require_full"])
+                return result
+
+        result = check()
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["text"], "天气=晴天")
+        self.assertTrue(result[0]["readback_only"])
+        self.assertEqual(result[0]["confidence"], 88)
+        self.assertTrue({"天气", "大气"} <= set(result[0]["veto_labels"]))
+        self.assertEqual(check(native=None), row)
+        self.assertEqual(check(probe="天气=阴天"), row)
+        for duplicate in ("天气=阴天", "大气"):
+            with self.assertRaisesRegex(RuntimeError, "duplicate"):
+                check(extra=[dict(word(duplicate, 17, 40, 100), box=[40, 120, 100, 20])])
+
+    def test_omitted_title_needs_two_matching_erasure_sheets_and_every_control(self):
+        rgb = np.full((400, 180, 3), 255, np.uint8)
+        rgb[32:62, 60:120] = 0
+        rgb[32:62, 89:92] = 255
+        frame = Frame(180, 400, rgb.tobytes())
+        boxes = [(60, 32, 60, 30), (50, 140, 40, 20), (50, 220, 40, 20), (90, 300, 40, 20)]
+        controls = [dict(word(t, 92, 50, 40), box=list(b))
+                    for t, b in zip(("电灯", "书桌", "地毯"), boxes[1:])]
+
+        def check(probe="房问", score=0, prefix="房", other=0, initial=None, page=controls):
+            probes = [{0: ("房问", 0)}, {0: (probe, score)}]
+            words = [[word(prefix, 92, pad, 30), word("门", other, pad+31, 29)]
+                     for pad in (3, 6)]
+            with patch("ocr_rows.read_rows", side_effect=[{0: ("房间", 95)}, {0: ("房间", 96)}]):
+                return _verify_han_title(frame, rgb, boxes, page, page, probes,
+                                         Mock(side_effect=words), norm, cv2, np, initial)
+
+        result = check()
+        self.assertEqual(result[0]["text"], "房间")
+        self.assertTrue(result[0]["readback_only"])
+        self.assertEqual(result[1:], controls)
+        self.assertEqual(check(page=controls[:-1]), controls[:-1])
+        for opts in (dict(probe="房门"), dict(score=1), dict(prefix="店"), dict(other=1),
+                     dict(initial=("房门", 88))):
+            self.assertEqual(check(**opts), controls)
+
+    def test_overlapping_title_cells_allow_no_conflict_in_complete_readings(self):
+        rgb = np.full((400, 240, 3), 255, np.uint8)
+        rgb[32:62, 60:180] = 0
+        rgb[32:62, [90, 120, 150]] = 255
+        boxes = [(60, 32, 120, 30), (50, 140, 40, 20), (90, 260, 40, 20)]
+        old = [dict(word("关", 92, 60, 120), box=list(boxes[0])),
+               dict(word("羊", 0, 99, 30), box=[99, 29, 30, 45]),
+               dict(word("方式", 94, 121, 59), box=[121, 32, 59, 30])]
+        options = [dict(word(t, 91, 50, 40), box=list(b))
+                   for t, b in zip(("触摸", "声控"), boxes[1:])]
+
+        def check(header=old, packed="开灯方式", native=89, extra=(), second="开灯方式",
+                  retry=None, first_text="开灯方式"):
+            page = [*header, *options, *extra]
+            frame = Frame(240, 400, rgb.tobytes())
+            single = dict(word(first_text, native, 6, 120), box=[6, 6, 120, 30])
+            read = Mock(return_value=[single])
+            if retry:
+                read.side_effect = [[single], [dict(word(*retry, 4, 120), box=[4, 4, 120, 30])]]
+            probes = [{0: ("开灯方式", 91)}, {0: (packed, 61)}]
+            with patch("ocr_rows.read_rows", return_value={0: (second, 97)}):
+                return _verify_han_title(frame, rgb, boxes, page, page, probes,
+                                         read, norm, cv2, np, ("开灯方式", 96))
+
+        result = check()
+        self.assertEqual(result[0]["text"], "开灯方式")
+        self.assertTrue(result[0]["readback_only"])
+        self.assertTrue({"关", "羊", "方式", "关羊方式", "开灯方式"} <= set(result[0]["veto_labels"]))
+        self.assertEqual(result[1:], options)
+        retry = ("开灯方式", 86)
+        confirmed = check(native=74, retry=retry)
+        self.assertTrue(confirmed[0]["readback_only"])
+        self.assertEqual(confirmed[0]["confidence"], 86)
+        for opts in (dict(native=0, retry=retry), dict(native=74, retry=("开灯方式", 79)),
+                     dict(native=74, retry=("关灯方式", 94)),
+                     dict(native=74, retry=retry, first_text="关灯方式")):
+            self.assertEqual(check(**opts), [*old, *options])
+        for i, change in [(0, dict(box=[60, 32, 29, 30])), (0, dict(text="关灯")),
+                          (1, dict(confidence=1)), (1, dict(box=[94, 32, 25, 30])),
+                          (2, dict(text="类型")), (2, dict(confidence=79))]:
+            header = old.copy()
+            header[i] = dict(old[i], **change)
+            self.assertEqual(check(header=header), [*header, *options])
+        for opts in (dict(packed="关灯方式"), dict(native=79), dict(second="关灯方式")):
+            self.assertEqual(check(**opts), [*old, *options])
+        with self.assertRaisesRegex(RuntimeError, "duplicate"):
+            check(extra=[dict(word("关", 42, 90, 30), box=[90, 330, 30, 20])])
+        rgb[32:62, 120] = 0
+        self.assertEqual(check(), [*old, *options])

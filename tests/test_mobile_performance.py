@@ -112,3 +112,33 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual(reads.count(1),2+int(drift is not None))
             self.assertEqual([x["ocr_reuse"] for x in logs if "ocr_reuse" in x],
                              ([] if drift==5 else ["decision_video"])+([] if drift==6 else ["action_native"]))
+
+    def test_independent_parallel_read_cannot_hide_a_failed_native_check(self):
+        import threading
+        import subprocess
+        from autonomous import run_goal
+        p=LocalPlanner("http://127.0.0.1:8080/v1","local",model_actions=True)
+        d=device()
+        grabs, taps = [], []
+        both=threading.Barrier(2,timeout=4)
+        def capture():
+            grabs.append(len(taps))
+            return time.monotonic(), Frame(10,10,bytes([len(grabs)]))
+        def recognize(frame, language):
+            if frame.rgb[0] > 2:
+                both.wait()
+                if frame.rgb[0] == 4:
+                    raise RuntimeError("conflicting native label")
+                raise subprocess.TimeoutExpired(["tesseract"],12)
+            return [dict(text=t,confidence=96,box=[4,1+2*j,2,1])
+                    for j,t in enumerate(["shade","red","blue"])]
+        with patch.object(d,"assert_foreground"),patch.object(d,"timed_screenshot",side_effect=capture), \
+             patch.object(d,"act",side_effect=lambda *a,**kw:taps.append(1)), \
+             patch.object(p,"_call",return_value={"choice":"red"}),patch("autonomous.ocr",side_effect=recognize), \
+             patch("autonomous.codec_agrees",return_value=True),patch("autonomous.check_lossless_target"):
+            with self.assertRaisesRegex(RuntimeError, "conflicting native label"):
+                run_goal(d, NativeSource(d), p, "Shade = Red; finish on Result", "eng",
+                         3,30,authorize=True,require_final_values=True,emit=lambda message:None)
+        self.assertEqual(grabs,[0,0,1,1])
+        self.assertEqual(taps,[1])
+        self.assertFalse(p.actions.steps)

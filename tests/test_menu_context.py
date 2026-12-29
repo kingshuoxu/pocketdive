@@ -1,4 +1,5 @@
 """Navigation can disambiguate fields with known values, never by auto-selecting a route."""
+import json
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -36,3 +37,15 @@ class MenuContextTest(TestCase):
             self.assertEqual(model.call_count,2)
             self.assertIn("调式 = 大调",model.call_args.args[1])
             self.assertFalse(planner.actions.steps)
+
+    def test_editor_first_without_deleting_an_assignment_or_a_distractor(self):
+        planner = LocalPlanner("http://127.0.0.1:8080/v1","local",model_actions=True)
+        planner.prepare("Pitch = Sharp; Scale = Major; finish on Sheet")
+        rows = [Candidate(i+1,t,450,125+i*170) for i,t in enumerate(["scale","minor","major"])]
+        with patch.object(planner,"_call",return_value={"choice":"minor"}) as model:
+            with self.assertRaises(SafeStop):
+                planner.actions.choose(planner,rows)
+            state = json.loads(model.call_args.args[1])
+            self.assertEqual(list(state["pending"].items()), [("scale","major"),("pitch","sharp")])
+            self.assertEqual(state["menu"], ["minor","major"])
+            self.assertEqual(list(planner.criteria), ["pitch","scale"])

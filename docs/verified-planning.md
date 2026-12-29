@@ -20,6 +20,7 @@ bash evals/planning_v2/run.sh v4 out-v4
 bash evals/planning_v2/run.sh v5 out-v5
 bash evals/planning_v2/run.sh v6 out-v6
 bash evals/planning_v2/run.sh v7 out-v7
+bash evals/planning_v2/run.sh v8 out-v8
 PD_PLANNING_SET=v3 python3 -m evals.planning_v2.score out-v3
 python3 -m unittest discover -s tests
 python3 -m unittest evals.planning_v2.test_score evals.mobile_v2.test_mobile_proof evals.mobile_v2.test_ios_runner
@@ -48,7 +49,7 @@ V6 is a separate 14-case manifest in `generalization` sealed before the revised 
 
 V7 in `transfer` is a new 14-case set for the subsequent change to menu reasoning and OCR corroboration. V6 at `a748fc1` remains the first evaluation of the preceding revision. Report that first run separately. Repeat V6 here for regression only.
 
-A successful live trial requires the correct route or verified detour, exact model attribution where applicable, matching proposals, application events and verified transitions, two fresh terminal observations, one write and an independent reopen with the expected fields. An after-stop forensic read cannot rescue a failed task. A negative passes only after reaching its designated guard. Dropped and corrupted writes must reach persistence verification and be rejected. Duplicate controls and injected instructions require zero gestures.
+A successful live trial requires the correct route or verified detour, exact model attribution where applicable, matching proposals, application events and verified transitions, two fresh terminal observations, one write and an independent reopen with the expected fields. A forensic read after a stop cannot rescue a failed task. A negative passes only after reaching its designated guard. Dropped and corrupted writes must reach persistence verification and be rejected. Duplicate controls and injected instructions require zero gestures.
 
 ## Mobile verification
 
@@ -71,3 +72,26 @@ for ambiguous words such as “pitch”. When the proposals disagree, the
 arbiter can select only one of those two observed categories or decline.
 A refusal ends the trial. These calls count toward the original budget.
 The matched rule control and simulator safety checks remain in place.
+
+The initial V7 run at `8ae68b8` missed both persistence probes because
+the literal grammar rejected an English field ending in the noun “finish”.
+Preserve the failed gate in the record. All later V7 runs are regressions.
+A bounded compound ending in this word is now accepted only in field
+position. The value, terminal and preceding words retain the reserved
+word checks. The controller still requires the full literal field label.
+In an editor, visible pending fields are listed first without deleting
+other pending pairs or eliminating distractors.
+
+After V7, the iOS workflow uses two CPU threads for local inference.
+It takes two serial, foreground-checked captures for a transition.
+Recognition can overlap on the host, with each side responsible for its
+own image. A timeout cannot mask a veto from the other side. The next
+action must still pass the usual independent grounding and pre-input checks.
+Timings may overlap. The simulator diagnostic script separately measures
+CPU settings on an unrelated short query. Its first four-thread sample
+also uses a larger context window and is not a controlled speedup claim.
+
+The separately authored V8 confirmation set is the final first-attempt
+holdout for this revision. V2 through V7 are now regression checks.
+Keep all outcomes, including vetoes and failed controls. The simulator
+checks use a fixed V2 subset and cannot count as new model trials.

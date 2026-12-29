@@ -118,6 +118,50 @@ class EnglishRowTest(TestCase):
         self.capture[33,20] = 10
         self.assertEqual(verify(),page)
 
+    def test_attached_pale_tip_requires_four_strong_reads_and_stays_read_only(self):
+        # Page segmentation misses the pale first row. Band detection
+        # independently drops a single bottom-edge pixel from its last row.
+        self.capture[30,20:100] = 142
+        self.capture[50,26] = 151
+        body = [dict(self.b,text="Tint: Gray"),dict(self.c,text="Tone: Cool",confidence=96)]
+        page = [token("Color",(20,31,80,19),51),*body]
+
+        def verify(pair=("color",99), second=("color",99), isolated="Color"):
+            readings = iter([pair, pair, second, second])
+
+            def predict(engine, crops, np):
+                return (next(readings) for _ in crops)
+
+            # Preserve the real band, margin, and crop checks. Stub only
+            # the character recognizers so no model is required by CI.
+            crop = token(isolated,(4,4,80,21),95)
+            with patch("ocr_rows._engine", return_value=object()), patch(
+                    "ocr_rows._predict", side_effect=predict):
+                return recognize_english(self.frame(),page,Mock(return_value=[crop]),norm)
+
+        result = verify()
+        self.assertEqual(result[0]["box"],[20,30,80,21])
+        self.assertEqual(result[0]["confidence"],99)
+        self.assertTrue(result[0]["readback_only"])
+        self.assertEqual(result[1:],body)
+        with patch("pocket_dive.ocr",return_value=result), self.assertRaisesRegex(
+                RuntimeError,"readback-only"):
+            check_lossless_target(SimpleNamespace(lang="eng",target_text="color"),self.frame(),{})
+        for changes in (dict(pair=("coat",99)),dict(second=("coat",99)),
+                        dict(pair=("color",97)),dict(second=("color",97))):
+            self.assertEqual(verify(**changes),page)
+        with self.assertRaisesRegex(RuntimeError,"conflicting"):
+            verify(isolated="Coat")
+        self.capture[50,26] = 80
+        self.assertEqual(verify(),page)
+        self.capture[50,26] = 255
+        self.capture[50,27] = 151  # detached from the row above
+        self.assertEqual(verify(),page)
+        self.capture[50,27] = 255
+        self.capture[50,26] = 151
+        self.capture[51,35] = 145  # extra ink remains in the expanded margin
+        self.assertEqual(verify(),page)
+
     def test_strong_summary_titles_cannot_be_used_as_controls(self):
         body = [dict(self.b,text="Tint: Gray"),dict(self.c,text="Tone: Cool",confidence=96)]
         heading = [token("Color",(20,30,50,20)),token("List",(78,30,32,20))]

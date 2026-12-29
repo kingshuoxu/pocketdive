@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V813", "board": "Staff list", "needs": ["Team", "Division"],
+    "goal": "Please set Team to Payroll and Division to Finance, then finish on Staff list.",
+    "options": {"Team": ["Hardware", "Payroll"], "Division": ["Finance", "Engineering"], "Shift": ["Day", "Night"]},
+    "want": {"Division": "Finance", "Team": "Payroll"}
+  },
+  {
+    "id": "V814", "board": "人员名单", "needs": ["小组", "部门"],
+    "goal": "请把小组设为薪资组，部门选财务部，最后停在人员名单。",
+    "options": {"部门": ["工程部", "财务部"], "班次": ["夜班", "白班"], "小组": ["薪资组", "硬件组"]},
+    "want": {"部门": "财务部", "小组": "薪资组"}
+  }
+]

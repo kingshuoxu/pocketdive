@@ -2,7 +2,7 @@
 import re
 
 from locator import label_key, ocr_labels
-from ocr_fallback import _bands, verify_summary_heading
+from ocr_fallback import _attached_edge, _bands, verify_summary_heading
 
 _NAME = re.compile(r"[a-z]{2,24}(?: [a-z]{2,24})?")
 _SUMMARY = re.compile(r"[a-z]+(?: [a-z]+){0,3} *[:=] *[a-z]+(?: [a-z]+){0,3}")
@@ -92,6 +92,17 @@ def _summary(frame, primary, labels, boxes, rgb, read, norm, np):
                                          for item in rows)):
         return primary
     old = [t for t in primary if t["box"][1] <= y+h]
+    # A band needs two pixels per scanline. Include a single attached,
+    # pale antialias tip instead of letting it contaminate every margin.
+    # Never extend a missing heading or discard ink from the crop.
+    full = _attached_edge(rgb, boxes[0], np) if old else None
+    if full:
+        edge = full[1] if full[1] < y else y+h
+        x, y, w, h = full
+        if ((rgb[edge, x:x+w, 1] < 120).any() or y < .06*frame.height
+                or boxes[1][1] < y+2*h):
+            return primary
+        boxes = [full, *boxes[1:]]
     if old and (len(old) != 1 or old[0]["confidence"] >= 80
                 or not _NAME.fullmatch(label_key(old[0]["text"]))
                 or not _same_ink(rgb, boxes[0], old[0]["box"])):
@@ -108,7 +119,7 @@ def _summary(frame, primary, labels, boxes, rgb, read, norm, np):
     if old and key != label_key(old[0]["text"]):
         return primary
     crop = _isolated(frame, rgb, boxes[0], .18 if old else .30, read, title=key)
-    if crop and crop["confidence"] >= 80:
+    if crop and crop["confidence"] >= 80 and not full:
         score = min(pair[1], crop["confidence"])
     elif old and pair[1] >= 98:
         # Anti-aliased title typography can keep an otherwise correct page

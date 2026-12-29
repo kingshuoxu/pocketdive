@@ -11,7 +11,7 @@ mode=${2:-}
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_26.3.app/Contents/Developer}"
 RUNNER_TEMP=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pd-ios.XXXXXXXX")
 export RUNNER_TEMP
-export APPIUM_HOME="$RUNNER_TEMP/appium-home" OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 OPENCV_FOR_THREADS_NUM=1
+export APPIUM_HOME="$RUNNER_TEMP/appium-home" VECLIB_MAXIMUM_THREADS=1 OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 OPENCV_FOR_THREADS_NUM=1
 export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1
 xcodebuild -version
 for tool in ffmpeg tesseract; do
