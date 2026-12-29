@@ -45,7 +45,7 @@ def catalog(app, kind):
 
 def simulator_check(udid, fixture):
     devices = json.loads(subprocess.check_output(
-        ["xcrun", "simctl", "list", "devices", "booted", "-j"], timeout=30))["devices"]
+        ["xcrun", "simctl", "list", "devices", "booted", "-j"], timeout=180))["devices"]
     if not any("iOS-" in version and d["udid"] == udid and d["state"] == "Booted"
                and re.fullmatch(r"PocketDive-[0-9a-fA-F-]{36}", d.get("name", ""))
                for version, group in devices.items() for d in group):
@@ -95,7 +95,7 @@ class IOSFixture:
         self.reopened = False
         data = subprocess.check_output(
             ["xcrun", "simctl", "get_app_container", udid, BUNDLE, "data"],
-            text=True, timeout=30).strip()
+            text=True, timeout=90).strip()
         if not Path(data).is_absolute() or not re.fullmatch("[a-f0-9]{32}", trial):
             raise ValueError("invalid container or trial")
         self.folder = Path(data) / "Documents" / trial
@@ -229,10 +229,11 @@ def main():
     cli.add_argument("--full", action="store_true")
     args = cli.parse_args()
     cases = load_cases(DATA, full=args.full)
+    print("Verifying disposable simulator identity and fixture", flush=True)
     simulator_check(args.simulator, args.fixture)
     with args.out.open("x", encoding="utf-8") as out, tempfile.TemporaryDirectory(prefix="pd-wda-") as d:
         subprocess.run(["xcrun", "simctl", "install", args.simulator, str(args.fixture.resolve())],
-                       check=True, timeout=90)
+                       check=True, timeout=240)
         prebuild_wda(args.simulator, wda_project(os.environ["APPIUM_HOME"]), Path(d))
         sid = connect_ios_wda(args.simulator, Path(d))
         try:

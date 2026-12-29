@@ -65,15 +65,29 @@ PY
 spec=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 data = json.load(sys.stdin)["devices"]
-for key in sorted((k for k in data if "iOS-" in k),
-                  key=lambda k: tuple(map(int, k.split("iOS-")[-1].split("-"))), reverse=True):
-    for d in data[key]:
-        if d["name"].startswith("iPhone") and d.get("isAvailable") and d.get("deviceTypeIdentifier"):
-            print(d["deviceTypeIdentifier"], key)
-            sys.exit()
+# Prefer a compact iPhone on the oldest supported installed runtime to
+# bound full-frame decode work on memory-constrained Intel runners.
+candidates = []
+for key, devices in data.items():
+    if "iOS-" not in key:
+        continue
+    version = tuple(map(int, key.split("iOS-")[-1].split("-")))
+    if version[0] < 17:
+        continue
+    for d in devices:
+        kind = d.get("deviceTypeIdentifier", "")
+        if d.get("isAvailable") and d["name"].startswith("iPhone") and kind:
+            rank = next((i for i, name in enumerate(("iPhone SE", "iPhone 16e", "iPhone 16", "iPhone 15"))
+                         if d["name"] == name or d["name"].startswith(name + " (")), 4)
+            candidates.append((version, rank, kind, key))
+if candidates:
+    _, _, kind, key = min(candidates)
+    print(kind, key)
+    sys.exit()
 sys.exit("No installed iPhone simulator runtime")
 ')
 read -r device_type runtime <<< "$spec"
+echo "Selected $device_type on $runtime"
 udid=$(xcrun simctl create "PocketDive-$(uuidgen)" "$device_type" "$runtime")
 [[ "$udid" =~ ^[[:xdigit:]-]{36}$ ]]
 planner=''
@@ -87,11 +101,20 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-bash tools/start_local_planner.sh >"$RUNNER_TEMP/local-model.log" 2>&1 &
-planner=$!
 xcrun simctl boot "$udid"
 xcrun simctl bootstatus "$udid" -b
 xcrun simctl status_bar "$udid" override --time "9:41"
+# Cold boot and provisioning can compete with the model for RAM.
+# Check readiness before starting either service. Never replay an input.
+python3 -u -c "
+from pathlib import Path
+import sys
+from evals.mobile_v2.ios_runner import simulator_check
+simulator_check(sys.argv[1], Path(sys.argv[2]))
+" "$udid" "$fixture"
+echo "Cold boot identity verified"
+bash tools/start_local_planner.sh >"$RUNNER_TEMP/local-model.log" 2>&1 &
+planner=$!
 "$appium" --address 127.0.0.1 --port 4723 >"$RUNNER_TEMP/ios-appium.log" 2>&1 &
 server=$!
 for _ in {1..270}; do
