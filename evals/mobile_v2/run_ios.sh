@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Disposable macOS cloud runner. Run from repository root, with Node 22 and Python 3.12.
+set -euo pipefail
+if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && "${2:-}" != --full ) ]]; then
+  echo 'Usage: bash evals/mobile_v2/run_ios.sh NEW_OUTPUT.jsonl [--full]' >&2
+  exit 64
+fi
+out=$1
+mode=${2:-}
+[[ ! -e "$out" && ! -L "$out" && $(uname -s) == Darwin ]]
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_26.3.app/Contents/Developer}"
+RUNNER_TEMP=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pd-ios.XXXXXXXX")
+export RUNNER_TEMP
+export APPIUM_HOME="$RUNNER_TEMP/appium-home" OMP_THREAD_LIMIT=1
+export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1
+xcodebuild -version
+for tool in ffmpeg tesseract; do
+  command -v "$tool" >/dev/null || brew install "$tool"
+done
+python3 -m venv "$RUNNER_TEMP/python"
+export PATH="$RUNNER_TEMP/python/bin:$PATH"
+python3 -m pip install -r requirements-icon.txt
+python3 -m pip install onnxruntime==1.23.2
+python3 -m pip install --no-deps rapidocr==3.10.1
+python3 -c 'from ocr_rows import _engine; raise SystemExit(_engine() is None)'
+export TESSDATA_PREFIX="$RUNNER_TEMP/tessdata"
+mkdir -p "$TESSDATA_PREFIX"
+for lang in eng chi_sim; do
+  curl -fsSL --max-time 150 --retry 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$lang.traineddata" -o "$TESSDATA_PREFIX/$lang.traineddata"
+done
+(
+  cd "$TESSDATA_PREFIX"
+  echo 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  chi_sim.traineddata' | shasum -a 256 -c -
+  echo '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  eng.traineddata' | shasum -a 256 -c -
+)
+# Tesseract needs its tsv config in the private tessdata directory.
+mkdir "$TESSDATA_PREFIX/configs"
+printf 'tessedit_create_tsv 1\n' > "$TESSDATA_PREFIX/configs/tsv"
+tesseract --list-langs
+npm install --prefix "$RUNNER_TEMP/test-appium" appium@3.2.0
+appium="$RUNNER_TEMP/test-appium/node_modules/.bin/appium"
+"$appium" driver install xcuitest@10.43.1
+fixture="$RUNNER_TEMP/PocketDiveFixture.app"
+mkdir "$fixture"
+cp tests/ios/Info.plist "$fixture/"
+/usr/libexec/PlistBuddy -c "Add :PDPlanningFixture string v2" "$fixture/Info.plist"
+xcrun --sdk iphonesimulator swiftc -parse-as-library \
+  -target "$(uname -m)-apple-ios17.0-simulator" \
+  -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+  evals/mobile_v2/ios/MenuFixture.swift -o "$fixture/PocketDiveFixture"
+codesign --force --sign - "$fixture"
+
+# Fail closed if a long-running service could impersonate this trial's planner
+# or device connection. Do not interfere with unrelated processes.
+python3 - <<'PY'
+import socket
+for port in (4723, 8080, 8100, 9100):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", port))
+PY
+
+# Never reuse or delete an existing simulator. Use the type of an installed iPhone.
+spec=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+data = json.load(sys.stdin)["devices"]
+for key in sorted((k for k in data if "iOS-" in k),
+                  key=lambda k: tuple(map(int, k.split("iOS-")[-1].split("-"))), reverse=True):
+    for d in data[key]:
+        if d["name"].startswith("iPhone") and d.get("isAvailable") and d.get("deviceTypeIdentifier"):
+            print(d["deviceTypeIdentifier"], key)
+            sys.exit()
+sys.exit("No installed iPhone simulator runtime")
+')
+read -r device_type runtime <<< "$spec"
+udid=$(xcrun simctl create "PocketDive-$(uuidgen)" "$device_type" "$runtime")
+[[ "$udid" =~ ^[[:xdigit:]-]{36}$ ]]
+planner=''
+server=''
+cleanup() {
+  status=$?
+  if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi
+  if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi
+  xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+  xcrun simctl delete "$udid" || true
+  exit "$status"
+}
+trap cleanup EXIT
+bash tools/start_local_planner.sh >"$RUNNER_TEMP/local-model.log" 2>&1 &
+planner=$!
+xcrun simctl boot "$udid"
+xcrun simctl bootstatus "$udid" -b
+xcrun simctl status_bar "$udid" override --time "9:41"
+"$appium" --address 127.0.0.1 --port 4723 >"$RUNNER_TEMP/ios-appium.log" 2>&1 &
+server=$!
+for _ in {1..270}; do
+  kill -0 "$server"
+  kill -0 "$planner"
+  if curl -fs --max-time 3 http://127.0.0.1:4723/status >/dev/null &&
+     curl -fs --max-time 3 http://127.0.0.1:8080/health >/dev/null; then break; fi
+  sleep 2
+done
+curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
+curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
+set -- --simulator "$udid" --fixture "$fixture" --out "$out"
+if [[ "$mode" == --full ]]; then set -- "$@" --full; fi
+python3 -u -m evals.mobile_v2.ios_runner "$@"

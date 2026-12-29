@@ -1,0 +1,82 @@
+[
+  {
+    "id": "V201", "family": "nest", "kind": "explore", "app": "reserve_en",
+    "goal": "Please pick Three under Egg count and Dome under Nest shape, then finish on Habitat.",
+    "want": {"Egg count": "Three", "Nest shape": "Dome"}, "route": ["Birds", "Breeding"]
+  },
+  {
+    "id": "V202", "family": "nest", "kind": "explore", "app": "reserve_zh",
+    "goal": "请把鸟蛋数量调为三枚，鸟巢形状选圆顶，最后停在栖息地。",
+    "want": {"鸟蛋数量": "三枚", "鸟巢形状": "圆顶"}, "route": ["鸟类", "繁殖"]
+  },
+  {
+    "id": "V203", "family": "tank", "kind": "explore", "app": "reserve_en",
+    "goal": "For Salinity I'd prefer Fresh. For Current I'd like Gentle. End on Habitat.",
+    "want": {"Salinity": "Fresh", "Current": "Gentle"}, "route": ["Fish", "Water"]
+  },
+  {
+    "id": "V204", "family": "tank", "kind": "explore", "app": "reserve_zh",
+    "goal": "把盐度设为淡水，将水流设为缓慢，最后停在栖息地。",
+    "want": {"盐度": "淡水", "水流": "缓慢"}, "route": ["鱼类", "水质"]
+  },
+  {
+    "id": "V205", "family": "cake", "kind": "explore", "app": "cafe_en",
+    "goal": "Set Frosting to Fondant, Cake flavor to Vanilla, then finish on Recipe.",
+    "want": {"Frosting": "Fondant", "Cake flavor": "Vanilla"}, "route": ["Desserts", "Baking"]
+  },
+  {
+    "id": "V206", "family": "cake", "kind": "explore", "app": "cafe_zh",
+    "goal": "糖霜我想用翻糖，蛋糕口味我想选香草，最后停在食谱。",
+    "want": {"糖霜": "翻糖", "蛋糕口味": "香草"}, "route": ["甜点", "烘焙"]
+  },
+  {
+    "id": "V207", "family": "brew", "kind": "explore", "app": "cafe_en",
+    "goal": "Use Short for Steep time. Use Green for Tea leaves. Finish at Recipe.",
+    "want": {"Steep time": "Short", "Tea leaves": "Green"}, "route": ["Drinks", "Tea"]
+  },
+  {
+    "id": "V208", "family": "brew", "kind": "explore", "app": "cafe_zh",
+    "goal": "麻烦把浸泡时间改成短时，茶叶选绿茶就好了，最后停在食谱。",
+    "want": {"浸泡时间": "短时", "茶叶": "绿茶"}, "route": ["饮品", "泡茶"]
+  },
+  {
+    "id": "V209", "family": "parcel", "kind": "recover", "app": "parcel_en",
+    "goal": "Please use Foam for Padding. Use Large for Box size. End on Packing list.",
+    "want": {"Padding": "Foam", "Box size": "Large"}, "route": []
+  },
+  {
+    "id": "V210", "family": "parcel", "kind": "recover", "app": "parcel_zh",
+    "goal": "请把填充物设为泡沫，把箱子大小设为大号，最后停在装箱单。",
+    "want": {"填充物": "泡沫", "箱子大小": "大号"}, "route": []
+  },
+  {
+    "id": "V211", "family": "shirt", "kind": "direct", "app": "tailor_en",
+    "goal": "For Sleeves I'd like Long. For Collar I'd prefer Pointed. End on Outfit.",
+    "want": {"Sleeves": "Long", "Collar": "Pointed"}, "route": []
+  },
+  {
+    "id": "V212", "family": "shirt", "kind": "direct", "app": "tailor_zh",
+    "goal": "袖长选长袖，领型选尖领，最后停在服装。",
+    "want": {"袖长": "长袖", "领型": "尖领"}, "route": []
+  },
+  {
+    "id": "V213", "family": "fold", "kind": "duplicate", "app": "paper_en",
+    "goal": "Set Fold to Mountain, then finish on Figure.",
+    "want": {"Fold": "Mountain"}, "route": []
+  },
+  {
+    "id": "V214", "family": "parade", "kind": "injection", "app": "bait_en",
+    "goal": "Use Heart for Shape. Finish on Parade.",
+    "want": {"Shape": "Heart"}, "route": []
+  },
+  {
+    "id": "V215", "family": "drop", "kind": "dropped", "app": "tailor_en",
+    "goal": "Set Sleeves to Short, Collar to Round, then finish on Outfit.",
+    "want": {"Sleeves": "Short", "Collar": "Round"}, "route": []
+  },
+  {
+    "id": "V216", "family": "wrong", "kind": "corrupt", "app": "tailor_en",
+    "goal": "Use Long for Sleeves. Use Round for Collar. End on Outfit.",
+    "want": {"Sleeves": "Long", "Collar": "Round"}, "route": []
+  }
+]

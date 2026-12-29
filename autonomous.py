@@ -219,7 +219,10 @@ class LocalPlanner:
     """Local, fixed DeepSeek or user-selected HTTPS Chat Completions planner."""
     def __init__(self, url, model, vision_model=None, provider="local", max_calls=35,
                  allow_remote_vision=False, json_mode="json-object", key_env=None, require_model_plan=False,
-                 goal_profile=None, model_actions=False):
+                 goal_profile=None, model_actions=False, dependency_board=False):
+        if dependency_board and not model_actions:
+            raise SafeStop("dependency boards require local model actions")
+        self.dependency_board = dependency_board
         if model_actions and (provider != "local" or vision_model or json_mode != "json-object"):
             raise SafeStop("model actions require a local text planner with structured output")
         self.actions = ActionPlan(SafeStop) if model_actions else None
@@ -773,6 +776,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
              authorize=False,require_final_values=False,allow_scroll=False,recovery=None,
              read_persisted=None,read_diagnostics=None):
     end = time.monotonic()+seconds
+    if getattr(planner, "dependency_board", False) and (not require_final_values or (authorize and not read_persisted)):
+        raise SafeStop("dependency boards require strict verification and independent readback")
     if isinstance(planner, LocalPlanner) and planner.actions and (allow_scroll or recovery is not None):
         raise SafeStop("model actions support only single-app taps")
     if read_persisted is not None and (not callable(read_persisted) or not authorize or
@@ -878,7 +883,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if terminal_pending and sum(c.text==wanted for c in items)!=1:
             raise SafeStop("terminal readback disappeared before final verification")
         if wanted and sum(c.text==wanted for c in items)==1:
-            if not require_final_values and hasattr(planner,"criteria") and set(planner.criteria)!=planner.completed:
+            if ((not require_final_values or getattr(planner, "dependency_board", False))
+                    and hasattr(planner, "criteria") and set(planner.criteria) != planner.completed):
                 raise SafeStop("terminal visible but requested criteria remain unverified")
             try:
                 native = device.screenshot()
@@ -1181,6 +1187,8 @@ def main():
     p.add_argument("--planner-model")
     p.add_argument("--model-actions",action="store_true",
                    help="require an independently checked local model choice for each tap")
+    p.add_argument("--dependency-board",action="store_true",
+                   help="trusted settings picker with visible prerequisites, strict readback only")
     p.add_argument("--require-model-plan",action="store_true",help="require model extraction to exactly match the independent explicit goal compiler")
     p.add_argument("--goal-contract",type=Path,help="validated unordered goal contract; completely offline execution")
     p.add_argument("--provider",choices=["local","deepseek","openai-compatible"],default="local")
@@ -1201,6 +1209,9 @@ def main():
     p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
     p.add_argument("--transition-only",action="store_true",help="legacy synthetic click-receipt benchmark; does not prove final values")
     args=p.parse_args()
+    if args.dependency_board and (not args.model_actions or args.transition_only
+                                  or (args.authorize_sandbox and not args.verify_persistence)):
+        p.error("dependency boards require --model-actions and independent readback on execution")
     if args.model_actions and (not args.planner_model or args.provider != "local" or args.vision_model
             or args.goal_contract or args.allow_scroll or args.allow_app_switch or args.allow_text
             or args.allow_foreground_recovery or args.json_mode != "json-object"):
@@ -1280,7 +1291,7 @@ def main():
             p.error("specify --planner-model or --goal-contract")
         planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
                              args.allow_remote_vision,args.json_mode,args.api_key_env,args.require_model_plan,args.goal_profile,
-                             model_actions=args.model_actions)
+                             model_actions=args.model_actions,dependency_board=args.dependency_board)
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()

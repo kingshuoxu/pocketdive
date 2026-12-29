@@ -1,0 +1,58 @@
+# Chinese screenshot OCR
+
+For pages with isolated, dark-on-light Chinese labels, PocketDive can check
+whole rows with an offline PP-OCRv6 recognizer alongside Tesseract. This runs
+in the default OCR pass when the language includes `chi_sim`. It accepts the
+current screenshot only. Task text, expected answers, model proposals and
+application state are unavailable to the recognizer.
+
+## Set up the optional recognizer
+
+Use Python 3.12 in a virtual environment. Install Tesseract with the simplified
+Chinese language pack. Also install `eng` for bilingual runs. Check that
+`tesseract --list-langs` lists the required packs. From the repository root run
+
+```sh
+python3 -m pip install -r requirements-icon.txt onnxruntime==1.23.2
+python3 -m pip install --no-deps rapidocr==3.10.1
+python3 -c 'from ocr_rows import _engine; assert _engine() is not None'
+python3 -m unittest discover -s tests -p 'test_*ocr*.py'
+python3 -m unittest discover -s tests -p 'test_visual_duplicate.py'
+```
+
+Only the model file in the RapidOCR wheel is needed. PocketDive reads the
+weights directly, verifies SHA-256
+`6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884`,
+and runs the verified bytes on CPU. Runtime inference makes no network
+requests. A missing package or a different RapidOCR version leaves the
+Tesseract path in place. Incorrect weights in the pinned package stop the
+observation. Run the preflight assertion in each evaluation environment
+to catch a missing backend. Keep backends and fonts identical across all arms.
+
+## What counts as evidence
+
+- The recognizer samples up to 16 isolated rows. It requires matching full
+  readings with two different clean margins and a minimum non-space character
+  score of 80 on each read, including a literal field separator. Accepted
+  forms are Han text and a Han field and value separated by `:` or `=`.
+  Geometry and ink coverage must match a compact line. The scores serve as
+  recognition heuristics and carry no probability calibration.
+- Reliable Tesseract evidence must remain consistent. The row check may fill
+  in fragmented text. It preserves the separator and each nonzero-confidence
+  character of an existing value. A displaced reading that duplicates a
+  reliable label elsewhere vetoes the observation.
+- Coordinates stay in the original screenshot. Duplicate and lossless target
+  checks still run before dispatch. To explain a visual match inside a longer
+  label, the longer string must be tightly spaced, contain the target once,
+  score at least 90 on both crops and have a matching Tesseract crop scoring
+  at least 60. This exception applies only to targets of two or more Han
+  characters. A second standalone target still blocks an unscoped tap.
+- Two crops of the same frame share errors. They do not replace fresh captures
+  or the independent persistence check. A successful reference route using
+  this recognizer measures execution and verification. To measure planning,
+  compare model and rules on the same tasks with identical OCR settings.
+
+Dense layouts, inverted contrast, low resolution, mixed-script labels and
+unusual fonts may still yield incomplete observations. Record abstentions and
+wrong touches separately. Recheck both positive and refusal cases before
+changing the weight file, thresholds or preprocessing.

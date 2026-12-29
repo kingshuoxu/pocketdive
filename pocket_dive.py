@@ -810,6 +810,11 @@ def check_lossless_target(args, still, action, *, previous_native_ocr=None):
     longer_labels = [label.box for label in native_labels
                      if key.isascii() and label.confidence >= 80 and label.text != key
                      and f" {key} " in f" {label.text} "]
+    if "chi_sim" in args.lang.split("+") and re.fullmatch(r"[\u3400-\u9fff]{2,}", key):
+        verified = {(tuple(t["box"]), t["text"]) for t in words if t.get("verified_han_row")}
+        longer_labels.extend(label.box for label in native_labels
+                             if (label.box, label.text) in verified and label.confidence >= 90
+                             and len(label.text) > len(key) and label.text.count(key) == 1)
     if any(has_visual_twin(still, label.box, point, region, longer_labels) for label in evidence):
         raise AmbiguousVisualTarget()
 

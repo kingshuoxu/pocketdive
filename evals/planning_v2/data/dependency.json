@@ -1,0 +1,26 @@
+[
+  {
+    "id": "V217", "board": "Railway", "needs": ["Seat type", "Train"],
+    "goal": "Set Seat type to Window, Train to Express, then finish on Railway.",
+    "options": {"Luggage": ["Light", "Heavy"], "Train": ["Local", "Express"], "Seat type": ["Window", "Aisle"]},
+    "want": {"Train": "Express", "Seat type": "Window"}
+  },
+  {
+    "id": "V218", "board": "铁路", "needs": ["座位类型", "列车"],
+    "goal": "把座位类型设为靠窗，将列车设为快车，最后停在铁路。",
+    "options": {"行李": ["轻便", "大件"], "列车": ["慢车", "快车"], "座位类型": ["靠窗", "过道"]},
+    "want": {"列车": "快车", "座位类型": "靠窗"}
+  },
+  {
+    "id": "V219", "board": "Pet salon", "needs": ["Haircut", "Breed"],
+    "goal": "Use Trim for Haircut. Use Poodle for Breed. Finish on Pet salon.",
+    "options": {"Haircut": ["Trim", "Full cut"], "Shampoo": ["Rose", "Mint"], "Breed": ["Poodle", "Terrier"]},
+    "want": {"Breed": "Poodle", "Haircut": "Trim"}
+  },
+  {
+    "id": "V220", "board": "宠物店", "needs": ["造型", "犬种"],
+    "goal": "造型选修剪，犬种选贵宾犬，最后停在宠物店。",
+    "options": {"造型": ["修剪", "全剪"], "洗发水": ["玫瑰", "薄荷"], "犬种": ["贵宾犬", "梗犬"]},
+    "want": {"犬种": "贵宾犬", "造型": "修剪"}
+  }
+]

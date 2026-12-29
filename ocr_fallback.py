@@ -86,21 +86,75 @@ def _canonical(text):
     return re.sub(r"\s*([:=])\s*", r"\1", text)
 
 
-def _merge(frame, primary, boxes, probes, norm):
+def _consistent_row(original, reading):
+    """A pair of whole-row observations may complete fragments, never erase a veto."""
+    ordered = sorted(original, key=lambda t: t["box"][0])
+    row = _canonical(label_key(" ".join(t["text"] for t in ordered)))
+    if row == reading:
+        return True
+    if ordered and all(t["confidence"] >= 80 for t in ordered):
+        return False  # A complete reliable label cannot silently gain a prefix.
+    # A longer reading or an existing relation must never become a short tap.
+    if reading in row or (re.search("[:=]", row) and not re.search("[:=]", reading)):
+        return False
+    if re.search("[:=]", row):
+        # Preserve the exact delimiter and every nonzero-confidence value
+        # glyph. A zero-confidence glyph is an erasure, not a substitution
+        # vote. Do not drop or insert characters in the existing value.
+        if re.findall("[:=]", row) != re.findall("[:=]", reading):
+            return False
+        old, new = (re.split("[:=]", text)[1] for text in (row, reading))
+        if old != new and old:
+            confidences = [t["confidence"] for t in ordered for ch in label_key(t["text"])
+                           if not ch.isspace()]
+            if (len(old) != len(new) or len(confidences) != len(row)
+                    or any(a != b and score > 0
+                           for a, b, score in zip(old, new, confidences[-len(old):]))):
+                return False
+    # Page OCR may split a four-glyph heading into a confident prefix,
+    # low-confidence fragments in the middle and a confident suffix.
+    # Require every reliable token in spatial order, with no reuse.
+    offset = 0
+    for word in ordered:
+        if word["confidence"] >= 80:
+            key = _canonical(label_key(word["text"]))
+            index = reading.find(key, offset)
+            if index < 0:
+                return False
+            offset = index + len(key)
+    return True
+
+
+def _merge(frame, primary, boxes, probes, norm, pairs=None, compact=()):
     """Keep whole rows. Conflicting confident evidence is a veto, never a vote."""
     output = list(primary)
     conflicts = set()
     for index, (x, y, w, h) in enumerate(boxes):
         observed = [p[index] for p in probes if index in p]
-        if not observed:
+        paired = (pairs or {}).get(index)
+        if not (observed or paired):
             continue
-        choices = [pair for pair in observed if pair[1] >= 80]
         original = [t for t in primary if y <= t["box"][1]+t["box"][3]/2 < y+h]
         if any(t["box"][0] < x - h/2 or t["box"][0]+t["box"][2] > x+w+h/2
                for t in original):
             continue  # Other screen content shares this row.
         labels = list(ocr_labels(original))
         reliable = [label for label in labels if label.confidence >= 80]
+        choices = [pair for pair in observed if pair[1] >= 80]
+        if paired:
+            if _consistent_row(original, paired[0]):
+                # Only compatible whole-row evidence can replace a fragmented
+                # row. Its original box is retained. A displaced reading may
+                # still veto a supposedly unique control elsewhere.
+                conflicts.update(_canonical(label.text) for label in labels
+                                 if _canonical(label.text) != paired[0])
+                reliable = []
+                labels = []
+            elif not reliable:
+                # Never authorize a replacement for a weak, contrary state.
+                conflicts.add(paired[0])
+                continue
+            choices.append(paired)
         if not choices:
             # Even an uncertain second copy is grounds to veto a tap. A
             # primary reading of this same row is not a second copy.
@@ -151,6 +205,12 @@ def _merge(frame, primary, boxes, probes, norm):
         output.append({"text": text, "confidence": confidence, "box": [x, y, w, h],
                        "center": [norm(x+w/2, frame.width), norm(y+h/2, frame.height)],
                        "line": ["compact", str(index)], "word_number": 1})
+        # A substring in a longer Han label can resemble a second target.
+        # Only attest continuous text with agreement across both engines.
+        if (index in compact and paired and paired[1] >= 90 and paired[0] == text
+                and re.fullmatch(_HAN, text) and .8 <= w / (h * len(text)) <= 1.2
+                and any(t == text and score >= 60 for t, score in observed)):
+            output[-1]["verified_han_row"] = True
     if conflicts and any(_canonical(label.text) in conflicts and label.confidence >= 80
                          for label in ocr_labels(output)):
         raise RuntimeError("possible duplicate in conflicting OCR readings")
@@ -172,6 +232,8 @@ def recognize_chinese(frame, primary, read, norm):
     boxes = _bands(rgb, np)
     if not boxes:
         return primary
+    from ocr_rows import read_rows
+    pairs = read_rows(rgb, boxes, _COMPLETE, cv2, np)
     # Compact and sparse segmentation complement the default page analysis.
     probes = [_probe(frame, boxes, rgb, size, psm, read, cv2, np)
               for size, psm in ((24, 6), (32, 11))]
@@ -179,10 +241,16 @@ def recognize_chinese(frame, primary, read, norm):
     # pool confidence scores: the single-line read must meet the same floor.
     retries = {}
     unresolved = [i for i, (text, score) in probes[0].items()
-                  if i in probes[1] and probes[1][i][0] == text and re.fullmatch(_HAN, text)
+                  if i not in pairs and i in probes[1] and probes[1][i][0] == text and re.fullmatch(_HAN, text)
                   and max(score, probes[1][i][1]) < 80]
     for index in unresolved[:2]:
         result = _probe(frame, [boxes[index]], rgb, 36, 7, read, cv2, np)
         if 0 in result and result[0][0] == probes[0][index][0]:
             retries[index] = result[0]
-    return _merge(frame, primary, boxes, probes + [retries], norm)
+    compact = set()
+    for i in pairs:
+        x, y, w, h = boxes[i]
+        columns = np.flatnonzero((rgb[y:y+h, x:x+w, 1] < 153).any(axis=0))
+        if np.diff(columns).max(initial=0) <= .30 * h:
+            compact.add(i)
+    return _merge(frame, primary, boxes, probes + [retries], norm, pairs, compact)
