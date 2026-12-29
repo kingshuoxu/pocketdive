@@ -2,7 +2,7 @@
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
-from ocr_fallback import (_attached_edge, _confirm_splits, _merge, _nested_boxes,
+from ocr_fallback import (_attached_edge, _confirm_splits, _merge, _nested_boxes, _nested_value,
                           _recheck_edges, _segmentation_error, _source_confirmation,
                           _verify_han_title)
 from pocket_dive import Frame, norm
@@ -190,3 +190,38 @@ class SourceProof(TestCase):
             self.assertEqual(verify(**opts), [old, *controls])
         with self.assertRaisesRegex(RuntimeError, "duplicate"):
             verify(extra=[dict(word("房问", 20, 50, 40), box=[50, 245, 40, 20])])
+
+    def test_overlapping_value_needs_an_unchanged_key_and_two_matching_probes(self):
+        row = [word("天气", 96, 40, 40), word("=", 95, 85, 10),
+               word("阴", 51, 100, 40), word("天", 0, 126, 16, 32)]
+        line = "天气=晴天"
+        def overlap(words, probes=(line, line)):
+            return _nested_value(words, line, (40, 50, 100, 20), [(p, 50) for p in probes])
+        self.assertTrue(overlap(row))
+        self.assertFalse(overlap(row, [line]))
+        self.assertFalse(overlap(row, [line, "天气=阴天"]))
+        for i, change in [(0, dict(text="气温")), (1, dict(confidence=78)), (1, dict(text=":")),
+                          (2, dict(confidence=81)), (2, dict(box=[100,50,20,20])),
+                          (3, dict(confidence=1)), (3, dict(text="雨"))]:
+            altered = row.copy()
+            altered[i] = dict(row[i], **change)
+            self.assertFalse(overlap(altered))
+
+    def test_clipped_two_cell_control_rechecks_source_and_keeps_duplicate_vetoes(self):
+        self.rgb[70, 52] = 0
+        def check(prior=0, second="亮度", native=87, extra=()):
+            row = [word("明", prior, 40, 40, 21), *extra]
+            probes = [{0: ("亮度", 60)}, {0: (second, 67)}]
+            pairs = {}
+            with patch("ocr_rows.read_rows", return_value={0: ("亮度", 98)}), patch(
+                    "ocr_fallback._source_confirmation", return_value=native):
+                _recheck_edges(self.rgb, [self.boxes[1]], pairs, probes, row, cv2, np,
+                               frame=self.frame, read=Mock())
+            return pairs
+        self.assertEqual(check(), {0: ("亮度", 87)})
+        for opts in (dict(prior=1), dict(second="明度"), dict(native=None)):
+            self.assertFalse(check(**opts))
+        for label in ("亮度", "明"):
+            duplicate = dict(word(label, 0, 40, 40), box=[40, 105, 40, 20])
+            with self.assertRaisesRegex(RuntimeError, "duplicate"):
+                check(extra=[duplicate])

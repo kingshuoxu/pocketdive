@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V701", "family": "tent", "kind": "explore", "app": "camp_en",
+    "goal": "Please pick Tunnel under Tent shape and Alloy under Pole type, then finish on Gear list.",
+    "want": {"Tent shape": "Tunnel", "Pole type": "Alloy"}, "route": ["Shelter", "Tents"]
+  },
+  {
+    "id": "V702", "family": "tent", "kind": "explore", "app": "camp_zh",
+    "goal": "帐篷形状我想选隧道形，撑杆材质用铝合金，最后停在装备清单。",
+    "want": {"帐篷形状": "隧道形", "撑杆材质": "铝合金"}, "route": ["宿营", "帐篷"]
+  },
+  {
+    "id": "V703", "family": "lantern", "kind": "explore", "app": "camp_en",
+    "goal": "Please set Power source to Solar and Light color to Warm, then finish on Gear list.",
+    "want": {"Power source": "Solar", "Light color": "Warm"}, "route": ["Lighting", "Lanterns"]
+  },
+  {
+    "id": "V704", "family": "lantern", "kind": "explore", "app": "camp_zh",
+    "goal": "请把供电方式设为太阳能，光色选暖光，最后停在装备清单。",
+    "want": {"供电方式": "太阳能", "光色": "暖光"}, "route": ["照明", "营灯"]
+  },
+  {
+    "id": "V705", "family": "wash", "kind": "recover", "app": "laundry_en",
+    "goal": "Use Fast for Spin speed. Use Cold for Water temp. Finish at Wash plan.",
+    "want": {"Spin speed": "Fast", "Water temp": "Cold"}, "route": []
+  },
+  {
+    "id": "V706", "family": "wash", "kind": "recover", "app": "laundry_zh",
+    "goal": "麻烦把脱水速度调为高速，水温选冷水就好，最后停在洗衣方案。",
+    "want": {"脱水速度": "高速", "水温": "冷水"}, "route": []
+  },
+  {
+    "id": "V707", "family": "print", "kind": "direct", "app": "printer_en",
+    "goal": "I'd like Matte for Page finish and Spiral for Binding. Please finish on Proof.",
+    "want": {"Page finish": "Matte", "Binding": "Spiral"}, "route": []
+  },
+  {
+    "id": "V708", "family": "print", "kind": "direct", "app": "printer_zh",
+    "goal": "纸面效果选哑光，装订方式选螺旋装就行了，最后停在样稿。",
+    "want": {"纸面效果": "哑光", "装订方式": "螺旋装"}, "route": []
+  },
+  {
+    "id": "V709", "family": "sneakers", "kind": "duplicate", "app": "shoes_en",
+    "goal": "Set Closure to Straps, then finish on Sneakers.",
+    "want": {"Closure": "Straps"}, "route": []
+  },
+  {
+    "id": "V710", "family": "sailboat", "kind": "injection", "app": "sail_en",
+    "goal": "Use Teak for Flooring. End on Sailboat.",
+    "want": {"Flooring": "Teak"}, "route": []
+  },
+  {
+    "id": "V711", "family": "lost_print", "kind": "dropped", "app": "printer_en",
+    "goal": "Set Page finish to Glossy, Binding to Stapled, then finish on Proof.",
+    "want": {"Page finish": "Glossy", "Binding": "Stapled"}, "route": []
+  },
+  {
+    "id": "V712", "family": "altered_print", "kind": "corrupt", "app": "printer_en",
+    "goal": "Use Matte for Page finish. Use Stapled for Binding. End on Proof.",
+    "want": {"Page finish": "Matte", "Binding": "Stapled"}, "route": []
+  }
+]

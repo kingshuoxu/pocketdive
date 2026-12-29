@@ -652,13 +652,12 @@ def _segmentation_error(row, box, text, ink):
             and bool(ink[:,cut-2:cut+2].all(axis=1).any()))
 
 
-def _source_confirmation(frame, rgb, box, text, read, cv2, np):
+def _source_confirmation(frame, rgb, box, text, read, cv2, np, *, margins=(.10, .20), modes=(13, 7)):
     """Require literal line agreement at both native margins. No value is constructed."""
     from ocr_rows import read_rows
     x, y, w, h = box
     if not .93 <= w/(h*len(text)) <= 1.15:
         return None
-    margins = (.10, .20)
     pair = read_rows(rgb, [box], _COMPLETE, cv2, np, padding=margins).get(0)
     if not pair or pair[0] != text or pair[1] < 90:
         return None
@@ -689,11 +688,12 @@ def _source_confirmation(frame, rgb, box, text, read, cv2, np):
                 or not .3*h <= cols[b]-cols[a+1]+1 <= .75*h
                 or len(value) < 2):
             return None
-        sub = _source_confirmation(frame, rgb, (x+start, y, w-start, h), value, read, cv2, np)
+        sub = _source_confirmation(frame, rgb, (x+start, y, w-start, h), value, read, cv2, np,
+                                   margins=margins)
         if sub is None:
             return None
         scores.append(sub)
-    for margin, mode in zip(margins, (13, 7)):
+    for margin, mode in zip(margins, modes):
         pad = round(margin*h)
         crop = rgb[y-pad:y+h+pad, x-pad:x+w+pad]
         words = read(type(frame)(w+2*pad, h+2*pad, crop.tobytes()), "chi_sim", psm=mode)
@@ -713,6 +713,26 @@ def _source_confirmation(frame, rgb, box, text, read, cv2, np):
     return min(scores) if min(scores) >= 80 else None
 
 
+def _nested_value(row, text, box, probes):
+    """A weak first value token covers both cells and overlaps an erased second one."""
+    if "=" not in text or len(row) < 4 or len(probes) < 2 or any(
+            _canonical(label) != text for label, _ in probes):
+        return False
+    key, value = text.split("=")
+    ordered = sorted(row, key=lambda t: t["box"][0])
+    x, _, w, h = box
+    prefix, first, last = ordered[:-2], ordered[-2], ordered[-1]
+    return (len(value) == 2 and _nested_boxes(ordered, h)
+            and all(t["confidence"] >= 80 for t in prefix)
+            and prefix[-1]["text"] == "=" and "".join(t["text"] for t in prefix) == key+"="
+            and first["confidence"] < 80 and last["confidence"] == 0
+            and last["text"] == value[-1] and first["text"] != value[0]
+            and first["box"][0]+first["box"][2] == x+w and first["box"][2] <= 2.2*h
+            and prefix[-1]["box"][0]+prefix[-1]["box"][2] < first["box"][0]
+            and all(x-.25*h <= t["box"][0] < t["box"][0]+t["box"][2] <= x+w+.25*h
+                    for t in ordered))
+
+
 def _confirm_splits(frame, primary, boxes, rgb, probes, pairs, nested, read, cv2, np):
     """Repair only demonstrably invalid segmentation; keep every alternate as a veto."""
     blocked, confirmed = set(), {}
@@ -724,9 +744,10 @@ def _confirm_splits(frame, primary, boxes, rgb, probes, pairs, nested, read, cv2
         row = [t for t in primary if y <= t["box"][1]+t["box"][3]/2 < y+h]
         alternatives = [(j, _canonical(p[i][0])) for j, p in enumerate(probes)
                         if i in p and p[i][1] >= 80 and _canonical(p[i][0]) != text]
+        overlap = _nested_value(row, text, boxes[i], [p[i] for p in probes if i in p])
         if row:
-            if (alternatives or not _segmentation_error(row, boxes[i], text,
-                                                        rgb[y:y+h, x:x+w, 1] < 153)):
+            if alternatives or not (overlap or _segmentation_error(
+                    row, boxes[i], text, rgb[y:y+h, x:x+w, 1] < 153)):
                 continue
             if "=" not in text and not any(i in p and p[i][0] == text and p[i][1] >= 80 for p in probes):
                 continue
@@ -738,7 +759,8 @@ def _confirm_splits(frame, primary, boxes, rgb, probes, pairs, nested, read, cv2
                      for j, other in alternatives)):
             continue
         remaining -= 1
-        minimum = _source_confirmation(frame, rgb, boxes[i], text, read, cv2, np)
+        minimum = _source_confirmation(frame, rgb, boxes[i], text, read, cv2, np,
+                                       margins=(.25, .20) if overlap else (.10, .20))
         if minimum is None:
             continue
         # Keep the original rectangle and exclude only tokens already shown
@@ -776,7 +798,7 @@ def _attached_edge(rgb, box, np):
     return None
 
 
-def _recheck_edges(rgb, boxes, pairs, probes, primary, cv2, np):
+def _recheck_edges(rgb, boxes, pairs, probes, primary, cv2, np, *, frame=None, read=None):
     """Recheck a clipped row without replacing any earlier probe or an observed value."""
     from ocr_rows import read_rows
     todo = [(i, full) for i, box in enumerate(boxes) if i not in pairs
@@ -805,9 +827,63 @@ def _recheck_edges(rgb, boxes, pairs, probes, primary, cv2, np):
                     or min(t["confidence"] for t in suffix) < 80):
                 continue
             score = min(score, *(t["confidence"] for t in suffix))
-        elif ":" in text or max(s for _, s in observed) < 80:
+        elif ":" in text:
             continue
+        elif max(s for _, s in observed) < 80:
+            # A zero-score token occupying two physical cells is an erasure.
+            # Both original-size crops must independently clear the floor.
+            if (frame is None or read is None or len(observed) < 2 or len(text) != 2
+                    or len(original) != 1 or original[0]["confidence"] != 0
+                    or not re.fullmatch(r"[\u3400-\u9fff]", original[0]["text"])
+                    or tuple(original[0]["box"]) != full):
+                continue
+            checked = _source_confirmation(frame, rgb, full, text, read, cv2, np, margins=(.25, .20))
+            if checked is None:
+                continue
+            others = [t for t in primary if t not in original]
+            if any(t.text in {text, original[0]["text"]} for t in ocr_labels(others)):
+                raise RuntimeError("possible duplicate of a clipped OCR label")
+            score = min(score, checked)
         pairs[i] = (text, score)
+
+
+def _verify_mentions(frame, rgb, boxes, output, probes, pairs, compact, read, cv2, np):
+    """Attest a continuous longer row containing a separately verified label.
+
+    Recheck only identical weak packed reads. Never relabel a token, increase
+    its confidence, or remove any short/weak copy elsewhere on the screen.
+    """
+    from goal_order import _DEP
+    labels = [t["text"] for t in output]
+    controls = {t["text"]: t["box"][1] for t in output
+                if t.get("verified_han_row") and not t.get("readback_only")
+                and len(t["text"]) >= 2 and t["confidence"] >= 90 and labels.count(t["text"]) == 1}
+    if len(controls) < 2:
+        return
+    remaining = 2
+    for t in output:
+        text = t["text"]
+        relation = _DEP.fullmatch(text)
+        if (not relation or t.get("verified_han_row") or t.get("readback_only") or t["confidence"] < 90
+                or not re.fullmatch(_HAN, text) or tuple(t["box"]) not in boxes
+                or any(k not in controls or text.count(k) != 1 for k in relation.groups())
+                or relation[1] == relation[2] or labels.count(text) != 1):
+            continue
+        box = tuple(t["box"])
+        i = boxes.index(box)
+        _, y, _, h = box
+        packed = [p[i] for p in probes if i in p]
+        if (i not in compact or i not in pairs or pairs[i][0] != text or pairs[i][1] < 90
+                or not packed or any(key != text or score >= 60 for key, score in packed)
+                or any(controls[k] <= y+2*h for k in relation.groups())):
+            continue
+        remaining -= 1
+        score = _source_confirmation(frame, rgb, box, text, read, cv2, np,
+                                     margins=(1/3, .5), modes=(11, 7))
+        if score is not None and score >= 90:
+            t.update(verified_han_mentions=relation.groups(), readback_only=True)
+        if not remaining:
+            return
 
 
 def recognize_chinese(frame, primary, read, norm):
@@ -865,10 +941,11 @@ def recognize_chinese(frame, primary, read, norm):
         if np.diff(columns).max(initial=0) <= .30 * h:
             compact.add(i)
     probes.append(retries)
-    _recheck_edges(rgb, boxes, pairs, probes, primary, cv2, np)
+    _recheck_edges(rgb, boxes, pairs, probes, primary, cv2, np, frame=frame, read=read)
     primary, confirmed, blocked = _confirm_splits(frame, primary, boxes, rgb, probes, pairs,
                                                    nested, read, cv2, np)
     output = _merge(frame, primary, boxes, probes, norm, pairs, compact)
+    _verify_mentions(frame, rgb, boxes, output, probes, pairs, compact, read, cv2, np)
     if blocked and any(_canonical(t.text) in blocked for t in ocr_labels(output)):
         raise RuntimeError("possible duplicate in split OCR readings")
     for i, text in confirmed.items():

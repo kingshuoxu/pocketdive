@@ -100,3 +100,17 @@ second full-frame segmentation plus two independent crop margins at the
 original coordinates. English summary titles above complete state rows
 are read-only, including titles with high page confidence. These checks
 cannot fix every font or distinguish all similar Han characters.
+
+A dependency description can repeat a button label. A separate mention
+check may explain that substring only when both endpoint controls appear
+once below it at high confidence. The complete packed text must agree
+despite a weak score, and two additional native crops and two neural crops
+must each confirm the sentence at 90 or better. The description is
+read-only. A second standalone control or conflicting line still blocks
+an unscoped gesture.
+
+A weak value box that spans two glyph cells and double-counts a zero-score
+last glyph is treated as a segmentation error only with a reliable key
+and separator, matching packed readings, and fresh native checks on both
+the suffix and the entire relation. An intact competing value is never
+overridden.

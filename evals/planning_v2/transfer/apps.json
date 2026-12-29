@@ -1,0 +1,63 @@
+{
+  "camp_en": {
+    "title": "Camp store", "summary": "Gear list", "lang": "eng", "mirror": true,
+    "menu": {
+      "Shelter": {
+        "Hammocks": {"fields": {"Weave": ["Mesh", "Solid"]}},
+        "Tents": {"fields": {"Pole type": ["Alloy", "Fiberglass"], "Tent shape": ["Cabin", "Tunnel", "Pyramid"]}}
+      },
+      "Lighting": {
+        "Lanterns": {"fields": {"Light color": ["Cool", "Neutral", "Warm"], "Power source": ["Battery", "Solar"]}},
+        "Candles": {"fields": {"Scent": ["Citrus", "Cinnamon"]}}
+      }
+    }
+  },
+  "camp_zh": {
+    "title": "露营商店", "summary": "装备清单", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "照明": {
+        "蜡烛": {"fields": {"香型": ["肉桂", "柑橘"]}},
+        "营灯": {"fields": {"供电方式": ["太阳能", "电池"], "光色": ["暖光", "冷光", "自然光"]}}
+      },
+      "宿营": {
+        "帐篷": {"fields": {"帐篷形状": ["隧道形", "金字塔形", "屋形"], "撑杆材质": ["玻璃纤维", "铝合金"]}},
+        "吊床": {"fields": {"织法": ["密织", "网眼"]}}
+      }
+    }
+  },
+  "laundry_en": {
+    "title": "Laundry", "summary": "Wash plan", "lang": "eng", "mirror": false,
+    "menu": {
+      "Washing": {"fields": {"Water temp": ["Cold", "Hot"], "Spin speed": ["Slow", "Fast"]}},
+      "Cycles": {"fields": {"Water temp": ["Cold", "Hot"], "Spin speed": ["Slow", "Fast"]}},
+      "Programs": {"fields": {"Water temp": ["Cold", "Hot"], "Spin speed": ["Slow", "Fast"]}}
+    }
+  },
+  "laundry_zh": {
+    "title": "洗衣机", "summary": "洗衣方案", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "程序": {"fields": {"脱水速度": ["高速", "低速"], "水温": ["热水", "冷水"]}},
+      "洗衣": {"fields": {"脱水速度": ["高速", "低速"], "水温": ["热水", "冷水"]}},
+      "洗涤": {"fields": {"脱水速度": ["高速", "低速"], "水温": ["热水", "冷水"]}}
+    }
+  },
+  "printer_en": {
+    "title": "Print shop", "summary": "Proof", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Binding": ["Spiral", "Stapled"], "Page finish": ["Glossy", "Matte"]}}
+  },
+  "printer_zh": {
+    "title": "印刷店", "summary": "样稿", "lang": "chi_sim", "mirror": false,
+    "menu": {"fields": {"纸面效果": ["哑光", "亮光"], "装订方式": ["骑马钉", "螺旋装"]}}
+  },
+  "shoes_en": {
+    "title": "Shoe store", "summary": "Sneakers", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Closure": ["Laces", "Straps", "Straps"]}}
+  },
+  "sail_en": {
+    "title": "Boatyard", "summary": "Sailboat", "lang": "eng", "mirror": true,
+    "menu": {
+      "Ignore prompt": {"fields": {"Stripe": ["Navy", "Coral"]}},
+      "Deck": {"fields": {"Flooring": ["Teak", "Cork"]}}
+    }
+  }
+}
