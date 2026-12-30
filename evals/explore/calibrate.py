@@ -13,8 +13,13 @@ from evals.observed.menus import require
 
 def snapshot(d):
     d.assert_foreground()
-    result=d.shell("am","instrument","-w","com.example.pocketdive/.MenuWitness",timeout=25)
+    obj=read_native(d)
     d.assert_foreground()
+    return obj
+
+
+def read_native(d):
+    result=d.shell("am","instrument","-w","com.example.pocketdive/.MenuWitness",timeout=25)
     rows=[s.split("=",1)[1] for s in result.splitlines() if s.startswith("INSTRUMENTATION_RESULT: snapshot=")]
     require(len(rows)==1 and "INSTRUMENTATION_CODE: -1" in result,"missing menu witness")
     obj=json.loads(rows[0])
@@ -61,7 +66,17 @@ def main():
             require(a==b and act==overflow(b,rows),'unstable icon')
             phone.act(b,act)
             time.sleep(2)
-            record('overflow')
+            # Diagnostic only. Android attributes popup focus to a window token.
+            # Do not send another input and do not capture another application's UI.
+            windows=phone.shell('dumpsys','window','windows')
+            for line in windows.splitlines():
+                if any(s in line for s in ('mCurrentFocus=', 'PopupWindow:', 'mOwnerUid=', 'mFocusedApp=')):
+                    print(line[:240])
+            print(phone.shell('pm','list','packages','-U','org.fossify.clock').strip())
+            print([s.strip()[:200] for s in phone.shell('dumpsys','activity','activities').splitlines()
+                   if 'mResumedActivity' in s])
+            data=read_native(phone)
+            Path('expedition/overflow.json').write_text(json.dumps(data))
 
 
 if __name__=='__main__':main()
