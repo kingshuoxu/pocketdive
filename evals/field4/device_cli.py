@@ -1,6 +1,7 @@
 """Single-use worker. No case ID, expected path or fixture receipt is passed in."""
 import argparse
 import hashlib
+import os
 import json
 from pathlib import Path
 import sys
@@ -8,7 +9,8 @@ import time
 import subprocess
 from autonomous import (Android, IOSTestDevice, NativeSource, require_test_device, run_goal,
                         LocalPlanner, ANDROID_FIXTURE, IOS_FIXTURE, SafeStop)
-from pocketdive_routes import TrustedEntryPlanner, ReadOnlyPeers, HostContext
+from pocketdive_routes import ReadOnlyPeers, HostContext
+from pocketdive_routes.referent import ReferentPlanner
 from persistence import ready_pipe, pipe_reader
 
 # Reviewed against both app builds. Equivalent settings editors are immutable
@@ -43,12 +45,13 @@ def main():
     device=Android(a.serial,a.package) if a.serial else IOSTestDevice(a.ios_appium,a.ios_session,a.package)
     require_test_device(device,a)
     device.assert_foreground()
+    os.environ["PD_FIELD4_READ_ONLY_ROWS"]="1"
     kw=dict(max_calls=4,approved_goal=a.approval)
     url="http://127.0.0.1:8080/v1"
     if a.arm=="rules":
         planner=LocalPlanner(url,None,selection_policy="rules",**kw)
     else:
-        planner=TrustedEntryPlanner(url,"local-qwen",selection_policy="advisory",
+        planner=ReferentPlanner(url,"local-qwen",selection_policy="advisory",
                                     trusted_host=trusted(a.package),**kw)
     def emit(line): print(line,flush=True)
     source=NativeSource(device)

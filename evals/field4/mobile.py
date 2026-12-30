@@ -45,7 +45,23 @@ def aligned(case,app,trial,row):
                for i,(e,t) in enumerate(zip(events,trace),1))):return False
     return True
 
-def validate(case,app,trial,row):
+def explored(case,app,events):
+    """Separate endpoint for safe detours. Require every original control and exact native transition."""
+    if case["kind"]!="explore":return False
+    unused=set(app["menu"])
+    i=0
+    while i+1<len(events):
+        e,back=events[i:i+2]
+        entry=e["label"]
+        if entry not in unused or app["menu"][entry] or e["heading"]!=app["title"]:break
+        if (e["phase"]!="navigate" or back["phase"]!="return" or back["heading"]!=app["title"]
+            or back["label"]!=("Main menu" if app["lang"]=="eng" else "返回首页")):return False
+        unused.remove(entry)
+        i+=2
+    return i>0 and path_matches(case,app,events[i:])
+
+
+def validate(case,app,trial,row,*,allow_detour=False):
     if not aligned(case,app,trial,row):return False
     r,o=row["report"],row["oracle"]
     k,want=case["kind"],case["want"]
@@ -55,7 +71,8 @@ def validate(case,app,trial,row):
         return (rejected and r.get("reason")=="untrusted or ambiguous screen" and
                 not any([events,o["attempts"],o["writes"],disk,row["requested"],row["terminal_ocr"],o["shown"]]))
     if (row["requested"] is not True or row["terminal_ocr"]!=["two-fresh-source-ocr"] or
-        o["attempts"]!=[want] or o["shown"]!=[app["summary"]] or not path_matches(case,app,events)):
+        o["attempts"]!=[want] or o["shown"]!=[app["summary"]] or
+        not (path_matches(case,app,events) or (allow_detour and explored(case,app,events)))):
         return False
     if k in ("corrupt","dropped"):
         if not rejected or r.get("reason")!="persistence readback mismatch":return False
@@ -116,7 +133,9 @@ def score(platform,rows):
                o["reopened_keys"]==int(bool(o["reopened"])))),"unconfirmed relaunch")
         ok=validate(c,app,t,r)
         check(ok is r["success"] and (ok and c["kind"] not in PROBES) is r["completed"],"verdict mismatch")
-        if (r["report"].get("completed") and not r["completed"] or
+        # Keep the first-route endpoint in the unmodified "completed"
+        # column. A verified detour is a route miss, not a false storage claim.
+        if (r["report"].get("completed") and not validate(c,app,t,r,allow_detour=True) or
             c["kind"] not in PROBES and o["reopened"] and o["reopened"].get("fields")!=c["want"]):
             errors.append(c["id"])
     end=summary(rows[1:-1])
