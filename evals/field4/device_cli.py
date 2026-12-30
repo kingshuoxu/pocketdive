@@ -1,5 +1,7 @@
 """Single-use worker. No case ID, expected path or fixture receipt is passed in."""
 import argparse
+from contextlib import nullcontext
+from pocket_dive import trial_ocr
 import hashlib
 import os
 import json
@@ -57,6 +59,7 @@ def main():
     parser.add_argument("--lang",required=True,choices=("eng","chi_sim"))
     parser.add_argument("--goal",required=True)
     parser.add_argument("--approval")
+    parser.add_argument("--warm-ocr",action="store_true")
     a=parser.parse_args()
     if not ready_pipe(sys.stdin) or not 1<=len(a.goal)<=500:
         parser.error("trusted pipe and bounded goal required")
@@ -85,10 +88,16 @@ def main():
         # cap, 3 s frame freshness and in-loop timeout limits stay in force.
         source.verification_seconds=36
         source.serial_ocr_retry=True
+    if a.warm_ocr and not (a.ios_session and a.package==IOS_FIXTURE):
+        raise ValueError("warm reader is restricted to the iOS fixture")
+    reader = None
     start=time.monotonic()
     try:
-        result=run_goal(device,source,planner,a.goal,a.lang,8,240,emit=emit,authorize=True,
-                        require_final_values=True,read_persisted=pipe_reader(sys.stdin.fileno(),emit))
+        with (trial_ocr(a.lang) if a.warm_ocr else nullcontext()) as reader:
+            def read(deadline):
+                return device.timed("relaunch_readback", pipe_reader(sys.stdin.fileno(),emit), deadline)
+            result=run_goal(device,source,planner,a.goal,a.lang,8,240,emit=emit,authorize=True,
+                            require_final_values=True,read_persisted=read if a.ios_session else pipe_reader(sys.stdin.fileno(),emit))
     except (RuntimeError,OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as exc:
         result=dict(completed=False,reason=str(exc)[:180],persistence_verified=False)
     finally:
@@ -100,6 +109,11 @@ def main():
                   goal_source=planner.actions.origin,policy_trace=planner.actions.steps,
                   model_queries=planner.actions.queries,peers=getattr(planner,"peer_observations",[]),
                   usage=planner.usage,capture="native",seconds=round(time.monotonic()-start,2))
+    if a.ios_session:
+        result["engine"] = "worker" if reader else "cli"
+        if reader:
+            result["ocr_calls"], result["ocr_starts"] = reader.calls, reader.starts
+        emit(json.dumps(dict(ios_profile=device.timing_report())))
     emit(json.dumps(result,ensure_ascii=False))
     return int(not result["completed"])
 

@@ -101,13 +101,38 @@ def _ocr_timeout():
     return min(20, remaining)
 
 
-def ocr(frame, language, psm=None):
+_trial_reader = None
+
+
+@contextmanager
+def trial_ocr(language):
+    """For a single disposable worker process. Join recognition threads before exit."""
+    global _trial_reader
+    from pocketdive_routes.ocr_worker import Pair
+    if _trial_reader is not None:
+        raise RuntimeError("overlapping trial readers")
+    reader = Pair(language)
+    _trial_reader = reader
+    try:
+        yield reader
+    finally:
+        _trial_reader = None
+        reader.close()
+
+
+def _tsv(frame, language, psm):
+    if _trial_reader is not None:
+        return _trial_reader.read(frame, language, psm, _ocr_timeout())
     options = ["--psm", str(psm)] if psm is not None else []
     result = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, *options, "tsv"],
                             input=frame.ppm(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=_ocr_timeout(), check=True)
+    return result.stdout
+
+
+def ocr(frame, language, psm=None):
     tokens = []
-    for line in result.stdout.decode("utf-8", errors="replace").splitlines()[1:]:
+    for line in _tsv(frame, language, psm).decode("utf-8", errors="replace").splitlines()[1:]:
         fields = line.split("\t", 11)
         if len(fields) != 12 or fields[0] != "5" or not fields[11].strip():
             continue

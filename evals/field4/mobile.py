@@ -207,13 +207,16 @@ def ios_run(a):
             ios.session_check(sid,a.simulator)
             ios.configure_ios_wda(sid)
             args=["--ios-session",sid,"--ios-appium",ios.SERVER,"--package",ios.BUNDLE]
-            def attempt(c,app,t):
+            def execute(c,app,t,warm):
                 f=ios.IOSFixture(sid,a.simulator,t)
                 f.start(app,c["kind"])
-                row=worker(c,app,t,args,f.reopen)
+                row=worker(c,app,t,args+(["--warm-ocr"] if warm else []),f.reopen)
                 check(f.reopened,"no iOS readback")
                 return row
-            return run("ios",out,attempt)
+            if os.environ.get("PD_FIELD4_COMPARE")!="1":
+                return run("ios",out,lambda c,app,t:execute(c,app,t,False))
+            from .paired import compare
+            return compare(a.out,out,execute,run)
         finally:
             ios.request("/session/"+sid,method="DELETE",timeout=60)
 
