@@ -47,7 +47,15 @@ for key, header, labels in [
         root = dict(name='目录',children=[],fields=[dict(name=header,options=labels)])
         catalog = dict(root=root,summary='结束',fault='',chinese=True,mirror=False)
         args = ['--catalog',base64.b64encode(json.dumps(catalog).encode()).decode()]
-    sim('launch','--terminate-running-process',bundle,'--trial',trial,*args)
+    sim('launch',bundle,'--trial',trial,*args)
+    sentinel = Path(sim('get_app_container',bundle,'data'))/'Documents'/trial/(
+        'reopened.json' if isinstance(labels,dict) else 'journal.json')
+    for _ in range(60):
+        if sentinel.is_file(): break
+        time.sleep(1)
+    else:
+        raise RuntimeError('sample did not finish loading')
     time.sleep(4)
     sim('io','screenshot','samples/'+key+'.png')
+    sim('terminate',bundle)
 PY
