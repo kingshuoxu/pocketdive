@@ -26,13 +26,18 @@ snapshot() {
   phone exec-out screencap -p > "frames/$1-2.png"
   phone shell dumpsys window windows | grep -F 'mCurrentFocus=' | grep -F "$2/"
 }
-for page in SETTINGS DISPLAY_SETTINGS SOUND_SETTINGS ACCESSIBILITY_SETTINGS; do
-  phone shell am start -W -S -a "android.settings.$page" -p com.android.settings
-  snapshot "$page" com.android.settings
-done
+phone shell pm path com.android.settings
+phone shell pm list packages -d | head -30
 apk="$RUNNER_TEMP/clock.apk"
 curl -fsSL --retry 2 --max-time 120 https://github.com/FossifyOrg/Clock/releases/download/1.6.0/clock-10-foss-release.apk -o "$apk"
 echo "43cf9f0ec45f1f1ff2df47286622e5b8f3acedaeb07b7f7641b5243dbedca079  $apk" | sha256sum -c -
 phone install --no-streaming "$apk"
 phone shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p org.fossify.clock
 snapshot clock org.fossify.clock
+
+phone shell am start -W -n com.android.settings/.Settings
+snapshot SETTINGS com.android.settings
+for page in DISPLAY_SETTINGS SOUND_SETTINGS ACCESSIBILITY_SETTINGS; do
+  phone shell am start -W -a "android.settings.$page"
+  snapshot "$page" com.android.settings
+done
