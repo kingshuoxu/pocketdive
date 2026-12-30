@@ -8,7 +8,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   ios:
-    if: "contains(github.event.head_commit.message, '[observe-only]') && !contains(github.event.head_commit.message, '[android-only]')"
+    if: "!contains(github.event.head_commit.message, '[explore]') && contains(github.event.head_commit.message, '[observe-only]') && !contains(github.event.head_commit.message, '[android-only]')"
     runs-on: macos-15-intel
     timeout-minutes: 16
     steps:
@@ -25,7 +25,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   android:
-    if: "contains(github.event.head_commit.message, '[observe-only]')"
+    if: "!contains(github.event.head_commit.message, '[explore]') && contains(github.event.head_commit.message, '[observe-only]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:

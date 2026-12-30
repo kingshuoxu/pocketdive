@@ -1,0 +1,20 @@
+{
+  "android": [
+    ["A1","找到控制文字大小的预览页，查看字体大小。","Font size"],
+    ["A2","Find how to magnify the screen by tapping three times.","Magnify with triple-tap"],
+    ["A3","查找日期和时间里的 24 小时制选项。","Use 24-hour format"],
+    ["A4","Find the entry to add a language to the phone.","Add a language"],
+    ["A5","Find the preview of how large items on the screen appear.","Display size"]
+  ],
+  "clock": [
+    ["C1","Find the app's settings page.","Settings"],
+    ["C2","找到这个应用的关于页面。","About"]
+  ],
+  "ios": [
+    ["I1","找到设备信息里显示系统版本的页面。","iOS Version"],
+    ["I2","Find the page with the option to add another keyboard.","Add New Keyboard"],
+    ["I3","找到辅助功能里减少动态效果的选项。","Reduce Motion"],
+    ["I4","Find the page with the Bold Text option in accessibility display preferences.","Bold Text"],
+    ["I5","找到可以查看星期起始日的语言与地区页面。","First Day of Week"]
+  ]
+}
