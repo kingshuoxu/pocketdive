@@ -33,29 +33,39 @@ class Droid(Android):
         return True
 
     def native(self):
-        if not self.assert_foreground():return snapshot(self)
+        popup=bool(self.assert_foreground())
+        # Android's Settings lists are static. Use a fresh native dump rather
+        # than depending on the clock observer's short-lived instrumentation.
+        if not popup and self.package!=BUNDLE['android']:return snapshot(self)
         # The system popup may use framework classes. Only its current visible
         # tree, from the UID-verified focused window, can supply clickable rows.
-        path='/sdcard/nav-popup.xml'
-        self.shell('rm','-f',path)
-        answer=self.shell('uiautomator','dump',path,timeout=25)
-        check('dumped to:' in answer,'unavailable popup hierarchy')
+        path='/sdcard/pd-explore-screen.xml'
+        for attempt in range(3):
+            check(bool(self.assert_foreground())==popup,'unexpected window')
+            self.shell('rm','-f',path)
+            answer=self.shell('uiautomator','dump',path,timeout=25)
+            if 'dumped to:' in answer:break
+            time.sleep(.5)
+        else:raise RuntimeError('native hierarchy unavailable')
         raw=self.shell('cat',path)
-        check(self.assert_foreground(),'popup lost focus')
+        check(bool(self.assert_foreground())==popup,'window lost focus')
         tree=ElementTree.fromstring(raw)
         rows=[]
         def visit(node,parent):
             a=node.attrib
-            check(a['package'] in (self.package,'android') and a['password']=='false','untrusted menu')
+            check((a['package']==self.package or popup and a['package']=='android')
+                  and a['password']=='false','untrusted menu')
             i=len(rows)
             rows.append(dict(role=a['class'],text=a['text'],desc=a['content-desc'],id=a['resource-id'],
                 rect=list(map(int,re.findall('-?[0-9]+',a['bounds']))),parent=parent,
                 click=a['clickable']=='true',enabled=a['enabled']=='true',scroll=a['scrollable']=='true',
-                check=a['checkable']=='true',checked=a['checked']=='true'))
+                check=a['checkable']=='true',checked=a['checked']=='true',focused=a['focused']=='true',
+                editable=a['class'].endswith('EditText')))
             for child in node:visit(child,i)
         for child in tree:visit(child,-1)
-        check(0<len(rows)<100,'unexpected popup tree')
-        return dict(package=self.package,nodes=rows,popup=True,owner=self.uid)
+        check(0<len(rows)<(100 if popup else 400),'unexpected window tree')
+        if popup:return dict(package=self.package,nodes=rows,popup=True,owner=self.uid)
+        return dict(package=self.package,nodes=rows)
 
     def timed_screenshot(self):
         self.assert_foreground()
