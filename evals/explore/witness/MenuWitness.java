@@ -27,7 +27,7 @@ public final class MenuWitness extends Instrumentation {
 
     private void visit(AccessibilityNodeInfo n, int parent, int depth) throws Exception {
         if (n==null || !n.isVisibleToUser()) return;
-        if (depth>55 || nodes.length()>=400 || !pkg.contentEquals(n.getPackageName()) || n.isPassword())
+        if (depth>55 || nodes.length()>=400 || !pkg.equals(text(n.getPackageName())) || n.isPassword())
             throw new IllegalStateException("foreign or unexpected node");
         Rect b=new Rect();
         n.getBoundsInScreen(b);
@@ -42,19 +42,25 @@ public final class MenuWitness extends Instrumentation {
         for(int i=0;i<n.getChildCount();i++)visit(n.getChild(i),index,depth+1);
     }
 
+    // Only failures before a tree is available permit a fresh read.
+    private static final class ObserverUnavailable extends Exception {}
+
     @Override public void onStart() {
         Bundle b=new Bundle();
         try {
             UiAutomation ui=getUiAutomation();
+            if (ui == null) throw new ObserverUnavailable();
             AccessibilityServiceInfo info=ui.getServiceInfo();
+            if (info == null) throw new ObserverUnavailable();
             info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
                           AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
             ui.setServiceInfo(info);
             AccessibilityNodeInfo root=null;
-            for(int i=0;i<12 && root==null;i++){
+            for(int i=0;i<30 && root==null;i++){
                 root=ui.getRootInActiveWindow();
                 if(root==null)SystemClock.sleep(100);
             }
+            if (root == null) throw new ObserverUnavailable();
             pkg=text(root.getPackageName());
             if(!pkg.equals("com.android.settings")&&!pkg.equals("com.android.settings.intelligence")&&!pkg.equals("org.fossify.clock"))
                 throw new IllegalStateException("wrong app");

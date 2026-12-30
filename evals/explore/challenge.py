@@ -7,7 +7,6 @@ import time
 from unittest.mock import patch
 
 from pocketdive_routes.explore import LocalHint,Stop,check,key
-from .calibrate import snapshot
 from .droid import launch,Droid
 from .run import ROOT,save,stable,trial
 from .screen import BUNDLE,action_for,chain,read,recognize
@@ -87,7 +86,9 @@ def search(d,row,folder):
     term=query_for(target)
     deadline=time.monotonic()+150
     def survey(tag):
-        raw=snapshot(d)
+        # Static Settings uses the same verified native dump as normal
+        # exploration. The external search editor uses the live observer.
+        raw=d.native()
         f=stable(d,deadline)
         (folder/(tag+'.json')).write_text(json.dumps(raw))
         save(folder,tag,f)
@@ -95,7 +96,7 @@ def search(d,row,folder):
         return raw,f
     def tap(raw,f,label,home=False):
         point,proof=text_row(raw['nodes'],f,label,home)
-        current=snapshot(d)
+        current=d.native()
         check(current==raw,'changed labels')
         fresh=stable(d,deadline)
         if fresh!=f:
@@ -117,7 +118,7 @@ def search(d,row,folder):
     d=Droid('emulator-5554',package)
     before,_=survey('editor')
     field(before['nodes'],package)
-    again=snapshot(d)
+    again=d.native()
     field(again['nodes'],package)
     check(focus(d)==(package,activity) and before==again and time.monotonic()<deadline,'search lost focus')
     row['actions'].append(dict(kind='search',term=term))

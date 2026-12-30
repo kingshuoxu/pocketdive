@@ -253,3 +253,27 @@ class ButtonReadingTests(unittest.TestCase):
         self.assertEqual(attempt()['text_rect'],[35,0,300,60])
         a[20:34,20:34]=0
         self.assertIsNone(attempt())
+
+class ObserverRecoveryTests(unittest.TestCase):
+    def test_only_missing_observer_permits_one_fresh_read(self):
+        from unittest.mock import Mock
+        from autonomous import SafeStop
+        from evals.explore.calibrate import snapshot
+        unavailable='INSTRUMENTATION_RESULT: failure=ObserverUnavailable\nINSTRUMENTATION_CODE: 0'
+        answer='INSTRUMENTATION_RESULT: snapshot={"package":"app","nodes":[{}]}\nINSTRUMENTATION_CODE: -1'
+        with patch('evals.explore.calibrate.time.sleep'):
+            d=Mock(package='app',assert_foreground=Mock())
+            d.shell.side_effect=[unavailable,answer]
+            self.assertEqual(snapshot(d)['package'],'app')
+            self.assertEqual(d.assert_foreground.call_count,3)
+            self.assertEqual(d.shell.call_count,2)
+            for first in (unavailable.replace('ObserverUnavailable','IllegalStateException'),
+                          answer.replace('"app"','"other"'),'unexpected'):
+                d=Mock(package='app',assert_foreground=Mock())
+                d.shell.side_effect=[first,answer]
+                with self.assertRaises(SafeStop):snapshot(d)
+                self.assertEqual(d.shell.call_count,1)
+            d=Mock(package='app',assert_foreground=Mock())
+            d.shell.side_effect=[unavailable,unavailable,answer]
+            with self.assertRaises(SafeStop):snapshot(d)
+            self.assertEqual(d.shell.call_count,2)
