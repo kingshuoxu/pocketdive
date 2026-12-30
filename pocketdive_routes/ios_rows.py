@@ -44,7 +44,7 @@ def invalid_value_boxes(tokens, text, box, start, gutter):
     """The key covers the entire equation and the value boxes cross the gutter.
 
     Require a contradictory segmentation, never a valid alternative reading.
-    Reject confident text and any viable placement of the alternative.
+    Veto reliable conflicting text. The key and first glyph already agree.
     """
     if len(tokens) != 4 or any(t.get("readback_only") or t.get("veto_labels") for t in tokens):
         return False
@@ -53,7 +53,7 @@ def invalid_value_boxes(tokens, text, box, start, gutter):
     if (key["text"] != subject or eq["text"] != "=" or eq["confidence"] < 80
             or left["text"] != value[0] or len(right["text"]) != 1
             or not PAIR.fullmatch(left["text"] + right["text"])
-            or max(t["confidence"] for t in (key, left, right)) >= 80):
+            or right["confidence"] >= 80):
         return False
     x, y, w, h = box
     a, b, c, d = key["box"]

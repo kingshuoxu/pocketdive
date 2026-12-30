@@ -74,6 +74,11 @@ class ReadOnlyRows(unittest.TestCase):
             return invalid_value_boxes(tokens, "图案=蓝色", box, 141, (31, 41))
 
         self.assertTrue(broken(row))
+        # Higher confidence on agreeing tokens must not prevent independent
+        # verification of the weak suffix. A reliable alternative still vetoes.
+        self.assertTrue(broken([dict(row[0], confidence=93), row[1],
+                                dict(row[2], confidence=90), row[3]]))
+        self.assertFalse(broken([dict(row[0], text="底纹", confidence=93), *row[1:]]))
         for index, change in [(0, dict(box=[20, 40, 83, 40])), (1, dict(text="-")),
                               (2, dict(box=[161, 40, 31, 40])), (3, dict(confidence=80)),
                               (2, dict(text="黄")), (3, dict(readback_only=True))]:
