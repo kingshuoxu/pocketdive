@@ -86,9 +86,10 @@ class LocalHint:
 
 
 class Explorer:
-    def __init__(self,query,target,hint,*,deadline,max_steps=16):
+    def __init__(self,query,target,hint,*,deadline,max_steps=16,terminal_only=()):
         self.query=query
         self.target=key(target)
+        self.terminal_only=frozenset(terminal_only)
         self.hint=hint
         self.deadline=deadline
         self.max_steps=max_steps
@@ -111,9 +112,9 @@ class Explorer:
         here=(path,view.signature)
         self.visits[here]=self.visits.get(here,0)+1
         check(self.visits[here]<=5,'repeated state')
-        for label in view.labels:
-            self.locations.setdefault(path,set()).add(label)
-        options=[s for s in view.labels if (path,s) not in self.consumed]
+        eligible=[s for s in view.labels if s not in self.terminal_only or s==self.target]
+        self.locations.setdefault(path,set()).update(eligible)
+        options=[s for s in eligible if (path,s) not in self.consumed]
         if self.target in options:
             return Move('open',self.target,'exact visible title')
         if 'more options' in options:
@@ -163,6 +164,9 @@ class Explorer:
                 self.blocked.add((path,move.kind))
         elif move.kind=='back':
             check(path and view.back and changed,'unverified back')
+            if move.reason=='dead end':
+                # Keep failed edges, discard the advice that led to them.
+                self.hints.pop(path[:-1],None)
             return path[:-1]
         else:
             raise Stop('unknown move')

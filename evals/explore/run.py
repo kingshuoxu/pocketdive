@@ -112,7 +112,9 @@ def trial(d,app,case,path,row,folder):
     title=app=='clock' or app=='android' and key(target) in ('font size','display size')
     deadline=time.monotonic()+340
     adviser=LocalHint({'ios':'iPhone iOS Settings','android':'Android 9 Settings','clock':'Fossify Clock'}[app])
-    policy=Explorer(query,target,adviser,deadline=deadline)
+    # Adjustment previews and About are leaf pages, not transit menus.
+    leaves={'android':('font size','display size'),'clock':('settings','about'),'ios':('about',)}
+    policy=Explorer(query,target,adviser,deadline=deadline,terminal_only=leaves[app])
     row.update(hints=adviser.log,initial_path=path,observations=[],actions=[],goal_type='title' if title else 'row')
     idx=0
     screen,item=observe(d,app,target,title,deadline,folder,idx)

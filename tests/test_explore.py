@@ -126,3 +126,20 @@ class PopupTests(unittest.TestCase):
             with self.assertRaises(Stop):read(f,n,'clock','Settings',True)
             rows[-1]['text']='Reset'
             with self.assertRaises(Stop):read(f,n,'clock','Settings',True)
+
+class ReplanTests(unittest.TestCase):
+    def test_consumed_wrong_hint_discarded_without_opening_unrelated_leaf(self):
+        hints=iter(('display','system'))
+        p=Explorer('time','format',lambda *args:next(hints),deadline=time.monotonic()+5,
+                   terminal_only=('preview',))
+        root=View(('display',),True,False,'root')
+        other=View(('preview',),False,True,'other')
+        detail=View(('system',),True,False,'scrolled')
+        path=p.record((),root,p.decide((),root),other)
+        back=p.decide(path,other)
+        self.assertEqual(back,Move('back','','dead end'))
+        path=p.record(path,other,back,root)
+        scroll=p.decide(path,root)
+        self.assertEqual(scroll.kind,'down')
+        p.record(path,root,scroll,detail)
+        self.assertEqual(p.decide(path,detail).value,'system')
