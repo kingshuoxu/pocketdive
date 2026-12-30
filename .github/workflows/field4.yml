@@ -69,7 +69,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
   android:
-    if: "${{ !contains(github.event.head_commit.message, '[ios-pixels]') }}"
+    if: "${{ !contains(github.event.head_commit.message, '[ios-pixels]') && !contains(github.event.head_commit.message, '[ios-only]') }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

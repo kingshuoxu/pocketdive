@@ -130,7 +130,7 @@ def supplement(frame,words,read,norm,primary=()):
     if not 2<=len(boxes)<=5 or boxes[0][1]+boxes[0][3]>.25*frame.height:return words
     cells=os.environ.get("PD_FIELD4_PIXEL_CELLS")=="1"
     if cells:
-        from pocketdive_routes.cells import split_control,broken_value
+        from pocketdive_routes.cells import split_control,broken_value,isolated_pair
     ios=os.environ.get("PD_FIELD4_IOS_ROWS")=="1"
     out=list(words)
     for index,box in enumerate(boxes):
@@ -146,6 +146,18 @@ def supplement(frame,words,read,norm,primary=()):
         if any(t.get('readback_only') or t.get('veto_labels') or t['box'][0]<x-.25*h
                or t['box'][0]+t['box'][2]>x+w+.25*h for t in old):continue
         initial=[t for t in primary if y<=t["box"][1]+t["box"][3]/2<y+h]
+        if cells and len(boxes)>=3 and (
+                (index==0 and len(initial)==len(old)==3 and boxes[1][1]>=y+2*h)
+                or (index>0 and not initial and not old)):
+            others=[t for t in out if t not in old]
+            extra=isolated_pair(frame,rgb,box,initial,old,others,read,norm,cv2,np,heading=index==0)
+            if extra:
+                if index==0:
+                    prior=list(ocr_labels(old))+list(ocr_labels(initial))
+                    out=_read_only_heading(frame,box,prior,old,others,extra["text"],extra["confidence"],norm)
+                else:
+                    out=others+[extra]
+                continue
         if cells and index>0 and len(boxes)>=3 and len(initial)==len(old)==2:
             others=[t for t in out if t not in old]
             restored=split_control(frame,rgb,box,initial,old,others,read,norm,cv2,np,_confirmed)
