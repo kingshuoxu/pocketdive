@@ -10,7 +10,7 @@ import subprocess
 from autonomous import (Android, IOSTestDevice, NativeSource, require_test_device, run_goal,
                         LocalPlanner, ANDROID_FIXTURE, IOS_FIXTURE, SafeStop)
 from pocketdive_routes import ReadOnlyPeers, HostContext
-from pocketdive_routes.referent import ReferentPlanner
+from pocketdive_routes.referent import DescriptionPlanner
 from persistence import ready_pipe, pipe_reader
 
 # Reviewed against both app builds. Equivalent settings editors are immutable
@@ -73,7 +73,7 @@ def main():
     if a.arm=="rules":
         planner=LocalPlanner(url,None,selection_policy="rules",**kw)
     else:
-        planner=ReferentPlanner(url,"local-qwen",selection_policy="advisory",
+        planner=DescriptionPlanner(url,"local-qwen",selection_policy="advisory",
                                     trusted_host=trusted(a.package),**kw)
     def emit(line): print(line,flush=True)
     diagnostic=(a.package in SOURCES and os.environ.get("GITHUB_ACTIONS")=="true" and

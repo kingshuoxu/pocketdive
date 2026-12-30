@@ -1,92 +1,25 @@
-name: iOS synthetic stop replay
+name: Synthetic iOS row diagnostics
 on:
   push:
     branches: [codex/field4-ci-20261230]
 permissions:
   contents: read
-  actions: read
-env:
-  PD_FIELD4_TEST: '1'
-  PD_FIELD4_EXTENSION: '1'
 jobs:
-  replay:
-    if: "${{ contains(github.event.head_commit.message, '[ios-pixels]') }}"
-    runs-on: macos-15-intel
-    timeout-minutes: 18
+  pixels:
+    if: "contains(github.event.head_commit.message, '[ios-pixels]')"
+    runs-on: macos-15
+    timeout-minutes: 16
     env:
-      PD_SYNTHETIC_STOPS: ${{ github.workspace }}/pd-synthetic-stops
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - name: Render isolated synthetic typography samples without the planner
+        run: bash evals/field4/ios_pixels.sh
+      - uses: actions/upload-artifact@v4
         with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      # The Intel image otherwise builds ffmpeg and its toolchain from source.
-      - name: Install prebuilt screenshot and OCR tools
-        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
-        id: native
-        with:
-          environment-name: pd-tools
-          create-args: -c conda-forge ffmpeg=7 tesseract=5
-          init-shell: none
-          cache-environment: false
-          cache-downloads: false
-      - name: Expose just ffmpeg and tesseract to the simulator script
-        env:
-          NATIVE_ROOT: ${{ steps.native.outputs.environment-path }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$NATIVE_ROOT"
-          mkdir "$RUNNER_TEMP/ocr-bin"
-          for tool in ffmpeg tesseract; do
-            test -x "$NATIVE_ROOT/bin/$tool"
-            ln -s "$NATIVE_ROOT/bin/$tool" "$RUNNER_TEMP/ocr-bin/$tool"
-          done
-          echo "$RUNNER_TEMP/ocr-bin" >> "$GITHUB_PATH"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: ios-isolated-stops
-          run-id: 52713098375
-          github-token: ${{ github.token }}
-          path: frames
-      - name: Compare reproducible OCR on the two synthetic state panels
-        shell: bash
-        run: |
-          set -euo pipefail
-          export OMP_THREAD_LIMIT=1
-          tesseract --version
-          python3 -m pip install --only-binary=:all: -r requirements-icon.txt onnxruntime==1.23.2
-          python3 -m pip install --only-binary=:all: --no-deps rapidocr==3.10.1
-          export TESSDATA_PREFIX="$RUNNER_TEMP/tessdata"
-          mkdir -p "$TESSDATA_PREFIX/configs"
-          curl -fsSL --max-time 150 --retry 2 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata -o "$TESSDATA_PREFIX/chi_sim.traineddata"
-          (cd "$TESSDATA_PREFIX"; echo 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  chi_sim.traineddata' | shasum -a 256 -c -)
-          echo 'tessedit_create_tsv 1' > "$TESSDATA_PREFIX/configs/tsv"
-          export PD_FIELD4_READ_ONLY_ROWS=1 PD_FIELD4_IOS_ROWS=1
-          python3 - <<'PYTHON'
-          import cv2, numpy as np, hashlib
-          from pathlib import Path
-          import sys
-          from pocket_dive import ocr,Frame
-          from autonomous import state_readback_from_words
-          def trace(f,event,v):
-              if f.f_code.co_filename.endswith('ios_rows.py') and event=='return':
-                  print('PROOF',f.f_code.co_name, f.f_lineno, v, {k:f.f_locals[k] for k in ['hits','whole','segments','rows','reads'] if k in f.f_locals})
-              return trace
-          for sha in ('558547bef4c69fc6f8e144d5f258baf4a4c2a468fa3e0ec5bb5cd43b620a7f6f','8c826376c40a478ed2760c403c6411c8893fe1e7d79c547a8047c6f3ff590035'):
-              path=Path("frames")/(sha+'.png')
-              assert hashlib.sha256(path.read_bytes()).hexdigest()==sha
-              img=cv2.imread(str(path))[:,:,::-1]
-              frame=Frame(img.shape[1],img.shape[0],img.tobytes())
-              sys.settrace(trace)
-              row=ocr(frame,'chi_sim')
-              sys.settrace(None)
-              print('READINGS',[(x.text) for x in state_readback_from_words(frame,row)])
-          PYTHON
+          name: ios-synthetic-rows
+          path: samples/*.png
+          if-no-files-found: error
+          retention-days: 3

@@ -99,7 +99,11 @@ def ocr(frame, language, psm=None):
             break
     if psm is None and "chi_sim" in language.split("+"):
         from ocr_fallback import recognize_chinese
-        words = recognize_chinese(frame, tokens, ocr, norm)
+        if os.environ.get("PD_FIELD4_PIXEL_CELLS") == "1" and os.environ.get("PD_FIELD4_READ_ONLY_ROWS") == "1":
+            from pocketdive_routes.nested import recognize_panel
+            words = recognize_panel(frame, tokens, ocr, norm, recognize_chinese)
+        else:
+            words = recognize_chinese(frame, tokens, ocr, norm)
         if os.environ.get("PD_FIELD4_READ_ONLY_ROWS") == "1":
             from pocketdive_routes.rows import supplement
             return supplement(frame, words, ocr, norm, tokens)
