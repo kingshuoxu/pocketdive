@@ -2,6 +2,8 @@
 import argparse
 import base64
 from dataclasses import dataclass
+from contextvars import ContextVar
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -76,11 +78,34 @@ def norm(px, length):
     return min(999, max(0, round(px * 999 / max(1, length - 1))))
 
 
+_ocr_retry_deadline = ContextVar("ocr_retry_deadline", default=None)
+
+
+@contextmanager
+def serial_ocr_window(deadline):
+    """Only a serial re-observation may borrow time from this existing window."""
+    token = _ocr_retry_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _ocr_retry_deadline.reset(token)
+
+
+def _ocr_timeout():
+    deadline = _ocr_retry_deadline.get()
+    if deadline is None:
+        return 12
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(["tesseract", "stdin"], 0)
+    return min(20, remaining)
+
+
 def ocr(frame, language, psm=None):
     options = ["--psm", str(psm)] if psm is not None else []
     result = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, *options, "tsv"],
                             input=frame.ppm(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=12, check=True)
+                            timeout=_ocr_timeout(), check=True)
     tokens = []
     for line in result.stdout.decode("utf-8", errors="replace").splitlines()[1:]:
         fields = line.split("\t", 11)

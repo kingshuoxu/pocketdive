@@ -84,6 +84,7 @@ def main():
         # Allow a second observation, never another dispatch. The 240 s task
         # cap, 3 s frame freshness and in-loop timeout limits stay in force.
         source.verification_seconds=36
+        source.serial_ocr_retry=True
     start=time.monotonic()
     try:
         result=run_goal(device,source,planner,a.goal,a.lang,8,240,emit=emit,authorize=True,

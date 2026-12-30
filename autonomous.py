@@ -28,7 +28,7 @@ from model_actions import ActionPlan
 from selective import SelectivePlan
 from pocket_dive import (Android, IOSTestDevice, Latest, NoRedirect,
     AmbiguousVisualTarget, GestureDeliveryUnknown, InputFrameChanged, NativeOCRObservation, codec_agrees, decoder, endpoint,
-    frame_from, norm, ocr, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
+    frame_from, norm, ocr, serial_ocr_window, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
 
 ANDROID_FIXTURE = "com.example.pocketdive"
 IOS_FIXTURE = "com.example.pocketdive.iosfixture"
@@ -700,6 +700,17 @@ def transition_evidence(planner, prior, tapped, video_items, native_items, wante
     return "goal-anchors"
 
 
+def serial_transition_read(measure, video_fn, native_fn, after, now, lang, deadline):
+    # The caller has reacquired and compared two separate source frames.
+    # No screenshots or gestures are issued inside this read-only scope.
+    with serial_ocr_window(deadline):
+        changed = measure("verification_video_ocr", video_fn, after, lang)
+        native, observation = measure("verification_native_ocr", native_fn, now, lang)
+        if time.monotonic() >= deadline:
+            raise SafeStop("serial transition observation expired")
+        return changed, native, observation
+
+
 def is_ocr_timeout(error):
     """Only the read-only Tesseract subprocess is eligible for retry."""
     cmd=error.cmd
@@ -1162,7 +1173,10 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                     rejected["visual_mismatch"]+=1
                     continue
             try:
-                if paired:
+                if paired and rejected["ocr_timeout"] and getattr(source,"serial_ocr_retry",False):
+                    changed,native_items,native_observation=serial_transition_read(
+                        measure,observed_items,recognize_native,after,now,lang,limit)
+                elif paired:
                     from concurrent.futures import ThreadPoolExecutor
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         other=executor.submit(measure,"verification_native_ocr",recognize_native,now,lang)
@@ -1182,6 +1196,10 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                 stage="after-input-pair" if paired else "after-input-stream"
                 emit(json.dumps({"ocr_timeout":stage,"attempt":rejected["ocr_timeout"],"step":applied}))
                 if rejected["ocr_timeout"]>2: break
+                if paired and rejected["ocr_timeout"]==1 and getattr(source,"serial_ocr_retry",False):
+                    # Replace competing subprocesses with one serial pair.
+                    # Never restart the task clock or repeat the dispatched input.
+                    limit=min(end,verify_start+60)
                 continue
             if not signature(changed):
                 rejected["empty_ocr"]+=1
