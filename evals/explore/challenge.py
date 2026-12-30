@@ -161,7 +161,10 @@ def main():
             print(json.dumps(row,ensure_ascii=False),file=log,flush=True)
             print(uid,row['success'],row.get('error'),flush=True)
             passed &= row['success']
-            if uid=='R1' and not passed and any('changed' not in a for a in row['actions']):break
+            if uid=='R1' and not passed and any('changed' not in a for a in row['actions']):
+                print(json.dumps(dict(key='S1',success=False,actions=[],seconds=0,
+                                      error='not attempted after uncertain input')),file=log,flush=True)
+                break
     check(passed,'supplementary checks incomplete')
 
 

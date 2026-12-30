@@ -143,3 +143,18 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(scroll.kind,'down')
         p.record(path,root,scroll,detail)
         self.assertEqual(p.decide(path,detail).value,'system')
+
+class DumpChecks(unittest.TestCase):
+    def test_dump_must_belong_to_current_activity(self):
+        from evals.explore.droid import Droid
+        d=Droid('emulator-5554','com.android.settings')
+        xml=('<hierarchy><node package="com.android.settings" class="android.widget.TextView" '
+             'password="false" text="Test" resource-id="" content-desc="" bounds="[20,10][60,35]" '
+             'clickable="false" enabled="true" scrollable="false" checkable="false" checked="false" '
+             'focused="false"/></hierarchy>')
+        with patch.object(d,'assert_foreground',return_value=False):
+            with patch.object(d,'shell',side_effect=['','dumped to:',xml]):
+                self.assertEqual(d.native()['nodes'][0]['text'],'Test')
+            for bad in (xml.replace('com.android.settings','com.example.other'),xml.replace('password="false"','password="true"')):
+                with patch.object(d,'shell',side_effect=['','dumped to:',bad]),self.assertRaises(Stop):
+                    d.native()
