@@ -3,6 +3,7 @@
 The whole line must be reproducible. Never use a requested field, target value,
 route or application tree to resolve an OCR disagreement.
 """
+import os
 import re
 
 from locator import label_key, ocr_labels
@@ -95,7 +96,10 @@ def _confirmed(frame,rgb,box,read,cv2,np,state):
     # Original pixels, no interpolation. Additional independent segmentation must
     # reproduce the entire literal row. Never join competing partial hypotheses.
     agreed=0
-    for fraction,mode in ((.20,7),(.25,7),(.30,7),(.40,6)):
+    modes=((.20,7),(.25,7),(.30,7),(.40,6))
+    if not state and os.environ.get("PD_FIELD4_PIXEL_CELLS")=="1":
+        modes+=((.20,13),)
+    for fraction,mode in modes:
         margin=round(fraction*h)
         if min(x,y,rgb.shape[0]-y-h,rgb.shape[1]-x-w)<margin:return
         clip=rgb[y-margin:y+h+margin,x-margin:x+w+margin]
@@ -124,6 +128,9 @@ def supplement(frame,words,read,norm,primary=()):
     rgb=np.frombuffer(frame.rgb,dtype=np.uint8).reshape(frame.height,frame.width,3)
     boxes=_bands(rgb,np)
     if not 2<=len(boxes)<=5 or boxes[0][1]+boxes[0][3]>.25*frame.height:return words
+    cells=os.environ.get("PD_FIELD4_PIXEL_CELLS")=="1"
+    if cells:
+        from pocketdive_routes.cells import split_control,broken_value
     out=list(words)
     for index,box in enumerate(boxes):
         x,y,w,h=box
@@ -137,6 +144,13 @@ def supplement(frame,words,read,norm,primary=()):
         old=[t for t in out if y<=t["box"][1]+t["box"][3]/2<y+h]
         if any(t.get('readback_only') or t.get('veto_labels') or t['box'][0]<x-.25*h
                or t['box'][0]+t['box'][2]>x+w+.25*h for t in old):continue
+        initial=[t for t in primary if y<=t["box"][1]+t["box"][3]/2<y+h]
+        if cells and index>0 and len(boxes)>=3 and len(initial)==len(old)==2:
+            others=[t for t in out if t not in old]
+            restored=split_control(frame,rgb,box,initial,old,others,read,norm,cv2,np,_confirmed)
+            if restored:
+                out=others+[restored]
+                continue
         if index==0:
             if (len(boxes)<3 or boxes[1][1]<y+2*h or
                 any(t.confidence>=80 for t in ocr_labels(old))):continue
@@ -145,8 +159,9 @@ def supplement(frame,words,read,norm,primary=()):
         proposal=_confirmed(frame,rgb,box,read,cv2,np,index!=0)
         if not proposal:continue
         text,confidence=proposal
-        initial=[t for t in primary if y<=t["box"][1]+t["box"][3]/2<y+h]
-        if not compatible(old,text) or not compatible(initial,text):continue
+        if not compatible(old,text) or not compatible(initial,text):
+            if not (cells and index>0 and _row(old)==_row(initial) and
+                broken_value(frame,rgb,box,initial,text,read,cv2,np)):continue
         others=[t for t in out if t not in old]
         prior=list(ocr_labels(old))+list(ocr_labels(initial))
         if index==0:
