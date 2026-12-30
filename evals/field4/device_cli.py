@@ -28,6 +28,19 @@ def trusted(package):
         ReadOnlyPeers(package,build,"Fitting Room",("North","West","South"),True),
         ReadOnlyPeers(package,build,"服装展厅",("东门","南门","西门"),True)))
 
+class DiagnosticFrames(NativeSource):
+    def next(self,since,seconds):
+        seq,stamp,frame=super().next(since,seconds)
+        if seq<=16:
+            self.device.assert_foreground()
+            folder=Path(os.environ["RUNNER_TEMP"])/"pd-fixture-rows"
+            folder.mkdir(exist_ok=True)
+            png=frame.png()
+            f=folder/(hashlib.sha256(png).hexdigest()+".png")
+            if not f.exists(): f.write_bytes(png)
+        return seq,stamp,frame
+
+
 def main():
     parser=argparse.ArgumentParser()
     d=parser.add_mutually_exclusive_group(required=True)
@@ -54,7 +67,9 @@ def main():
         planner=ReferentPlanner(url,"local-qwen",selection_policy="advisory",
                                     trusted_host=trusted(a.package),**kw)
     def emit(line): print(line,flush=True)
-    source=NativeSource(device)
+    diagnostic=(a.serial and a.lang=="chi_sim" and a.arm=="gated" and
+                os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("PD_CAPTURE_SYNTHETIC")=="1")
+    source=DiagnosticFrames(device) if diagnostic else NativeSource(device)
     start=time.monotonic()
     try:
         result=run_goal(device,source,planner,a.goal,a.lang,8,240,emit=emit,authorize=True,
