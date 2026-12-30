@@ -21,7 +21,8 @@ def snapshot(d):
 def read_native(d):
     result=d.shell("am","instrument","-w","com.example.pocketdive/.MenuWitness",timeout=25)
     rows=[s.split("=",1)[1] for s in result.splitlines() if s.startswith("INSTRUMENTATION_RESULT: snapshot=")]
-    require(len(rows)==1 and "INSTRUMENTATION_CODE: -1" in result,"missing menu witness")
+    failure=next((s.split("=",1)[-1] for s in result.splitlines() if s.startswith("INSTRUMENTATION_RESULT: failure=")),"missing result")
+    require(len(rows)==1 and "INSTRUMENTATION_CODE: -1" in result,"missing menu witness: "+failure[:70])
     obj=json.loads(rows[0])
     require(obj["package"]==d.package and 0<len(obj["nodes"])<=400,"invalid snapshot")
     return obj

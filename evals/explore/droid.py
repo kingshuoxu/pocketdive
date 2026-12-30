@@ -45,6 +45,11 @@ class Droid(Android):
             self.shell('rm','-f',path)
             answer=self.shell('uiautomator','dump',path,timeout=25)
             if 'dumped to:' in answer:break
+            if not popup:
+                print('Idle dump unavailable, checking live visible nodes',answer.strip()[:90],flush=True)
+                # Animated help pages may never become idle. A fresh snapshot
+                # is still subject to package, role, OCR and pixel checks.
+                return snapshot(self)
             time.sleep(.5)
         else:raise RuntimeError('native hierarchy unavailable')
         raw=self.shell('cat',path)

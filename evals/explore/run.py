@@ -60,9 +60,18 @@ def save(folder,name,frame):
 
 def observe(d,app,target,title,deadline,folder,idx):
     name=f'{idx:02}'
-    native=d.native()
+    try:
+        native=d.native()
+    except Exception:
+        # Diagnostics never authorize an action.
+        save(folder,name+'-unverified',capture(d,deadline))
+        raise
     (folder/(name+'.json')).write_text(json.dumps(native,ensure_ascii=False))
-    frame=stable(d,deadline)
+    try:
+        frame=stable(d,deadline)
+    except Stop:
+        save(folder,name+'-unverified',capture(d,deadline))
+        raise
     rgb=save(folder,name,frame)
     s=read(frame,native,app,target,title)
     report=dict(id=name,frame=rgb,view=asdict(s.view),evidence=s.proof,goal=s.goal,back=s.back)

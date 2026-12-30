@@ -82,7 +82,10 @@ def recognize(frame,box,expect):
         tile=rgb[max(0,t-pad):min(h,b+pad),max(0,l-pad):min(w,r+pad)]
         g=cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY)
         if np.median(g)<125:g=255-g
-        if g.max()-g.min()<40:return None
+        contrast=int(g.max())-int(g.min())
+        if contrast<40:return None
+        if g.min()>=120:
+            g=cv2.normalize(g,None,0,255,cv2.NORM_MINMAX)
         # Remove the empty margins but keep word boundaries.
         ys,xs=np.where(g<135)
         if len(xs)<5:continue
@@ -144,7 +147,7 @@ def read(frame,native,app,target,title_goal=False):
                 and t<h*.13 and r['enabled'] and not r['check'] and l>=0 and b>t>=0):
             check(not back,'ambiguous back')
             back=action_for(r['rect'],w,h)
-        if not r['enabled'] or right<=l or b<=t or t<.021*h or b>h or l<0 or right>w:continue
+        if right<=l or b<=t or t<.021*h or b>h or l<0 or right>w:continue
         s=key(r['text'])
         if not s or (s!=target and s not in NAV[app]):continue
         # Prefer the innermost text node to cells containing other values.
@@ -170,7 +173,10 @@ def read(frame,native,app,target,title_goal=False):
             sample=recognize(frame,r['rect'],s)
             if sample:
                 check(not goal,'ambiguous destination')
-                goal=dict(text=s,role=role,heading=heading,visual=sample)
+                # Read-only inspection includes visible disabled settings.
+                # They can never become a tap capability.
+                goal=dict(text=s,role=role,heading=heading,enabled=r['enabled'],visual=sample)
+        if not r['enabled']:continue
         if s not in NAV[app] or heading or nav or button is None:continue
         container=rows[button]
         if button in unsafe or not container['enabled'] or any(n['check']for n in ancestors):continue

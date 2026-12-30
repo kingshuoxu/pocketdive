@@ -158,3 +158,14 @@ class DumpChecks(unittest.TestCase):
             for bad in (xml.replace('com.android.settings','com.example.other'),xml.replace('password="false"','password="true"')):
                 with patch.object(d,'shell',side_effect=['','dumped to:',bad]),self.assertRaises(Stop):
                     d.native()
+
+class ReadOnlyTests(unittest.TestCase):
+    def test_disabled_text_is_visible_but_never_clickable(self):
+        n=dict(role='android.widget.TextView',id='android:id/title',parent=-1,rect=[20,100,180,132],
+               text='Display',desc='',enabled=False,click=True,check=False,scroll=False)
+        with patch('evals.explore.screen.recognize',return_value={'raw':'Display'}):
+            result=read(Frame(480,800,b''),dict(package='com.android.settings',nodes=[n]),'android','Display')
+            self.assertFalse(result.options)
+            self.assertFalse(result.goal['enabled'])
+            with self.assertRaises(Stop):
+                proposal(result,Move('open','display','test'),'android',())
