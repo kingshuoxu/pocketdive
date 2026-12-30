@@ -1,0 +1,28 @@
+{
+  "clock": [
+    ["C1","Current local time in another city","另一个城市此刻的当地时间","clock"],
+    ["C2","Wake me up every weekday morning","工作日早上叫醒我","alarm"],
+    ["C3","Elapsed time and split laps on the track","跑道上分圈记录经过的时长","stopwatch"],
+    ["C4","Countdown until the pasta is ready","意面煮好之前倒计时","timer"],
+    ["C5","Time zones around the world","世界各地现在的时区","clock"],
+    ["C6","Morning wake-up schedule with snooze","早上可以稍后再响的起床提醒","alarm"],
+    ["C7","Measure how long a sprint takes from zero","从零开始测量短跑用时","stopwatch"],
+    ["C8","Three minutes remaining until the tea is brewed","茶泡好前还有三分钟的倒数","timer"]
+  ],
+  "android": [
+    ["A1","Home Wi-Fi connection","家里的无线网络连接","network & internet"],
+    ["A2","Paired Bluetooth accessories","已经配对的蓝牙配件","connected devices"],
+    ["A3","Permissions for installed software","已安装软件的权限","apps & notifications"],
+    ["A4","Remaining charge and power saving","剩余电量与省电模式","battery"],
+    ["A5","Brightness of the screen","屏幕亮度","display"],
+    ["A6","Ringtone and media volume","铃声和媒体音量","sound"]
+  ],
+  "ios": [
+    ["I1","Join a wireless network at home","连接家里的无线网络","wi-fi"],
+    ["I2","Pair a wireless headset","配对无线耳机","bluetooth"],
+    ["I3","Power consumption by application","各应用的耗电情况","battery"],
+    ["I4","Check for an operating system update","检查操作系统更新","general"],
+    ["I5","Screen reader for blind users","盲人使用的屏幕朗读功能","accessibility"],
+    ["I6","Adjust screen luminance","调节屏幕明暗","display & brightness"]
+  ]
+}

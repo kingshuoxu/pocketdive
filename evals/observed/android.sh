@@ -21,8 +21,11 @@ snapshot() {
   sleep 3
   phone shell dumpsys window windows | grep -F 'mCurrentFocus=' | tee /dev/stderr | grep -F "$2/" || return 1
   phone exec-out screencap -p > "frames/$1-1.png"
-  phone shell uiautomator dump /sdcard/pd-ui.xml || return 1
-  phone exec-out cat /sdcard/pd-ui.xml > "frames/$1.xml"
+  if [[ "$1" != clock ]]; then
+    phone shell uiautomator dump "/sdcard/pd-$1.xml" | grep 'dumped to:' || return 1
+    phone exec-out cat "/sdcard/pd-$1.xml" > "frames/$1.xml" || return 1
+    grep -q '<hierarchy' "frames/$1.xml" || return 1
+  fi
   phone exec-out screencap -p > "frames/$1-2.png"
   phone shell dumpsys window windows | grep -F 'mCurrentFocus=' | tee /dev/stderr | grep -F "$2/" || return 1
 }
@@ -33,6 +36,10 @@ curl -fsSL --retry 2 --max-time 120 https://github.com/FossifyOrg/Clock/releases
 echo "43cf9f0ec45f1f1ff2df47286622e5b8f3acedaeb07b7f7641b5243dbedca079  $apk" | sha256sum -c -
 phone install --no-streaming "$apk"
 phone shell pm path org.fossify.clock
+if [[ "${PD_CLOCK_LIVE:-}" == 1 ]]; then
+  source evals/observed/clock.sh
+  exit 0
+fi
 failed=0
 for spec in 'clock org.fossify.clock/.activities.SplashActivity' \
             'SETTINGS com.android.settings/.Settings' \

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.pocketdive">
+  <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28" />
+  <application android:label="Disposable tab observer" android:debuggable="true" />
+  <instrumentation android:name=".TabWitness" android:targetPackage="com.example.pocketdive"/>
+</manifest>
