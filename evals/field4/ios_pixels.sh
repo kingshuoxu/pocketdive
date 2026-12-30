@@ -56,6 +56,13 @@ for key, header, labels in [
     else:
         raise RuntimeError('sample did not finish loading')
     time.sleep(4)
-    sim('io','screenshot','samples/'+key+'.png')
+    png=Path("samples")/(key+".png")
+    for _ in range(10):
+        sim('io','screenshot',str(png))
+        # A launch transition on this simulator may briefly give a solid frame.
+        if png.stat().st_size > 26000: break
+        time.sleep(3)
+    else: raise RuntimeError("empty synthetic render")
+
     sim('terminate',bundle)
 PY
