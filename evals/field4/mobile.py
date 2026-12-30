@@ -16,8 +16,11 @@ from persistence import _unique
 from evals.mobile_v2.mobile_proof import collect, path_matches, PROBES
 from evals.mobile_v2 import android_runner as android, ios_runner as ios
 from .cases import matrix, seal
+from . import extension
 
 EXPECTED="bb8dd6a6533a7655d80ce94c55ab93ffa076f580ca2bc3d399e06fab05291f75"
+
+EXTRA="938be0833343e84481c2f3a68f04882efe0700d7fab40d567aebcec404e79ac8"
 
 def check(ok,reason):
     if not ok: raise ValueError(reason)
@@ -97,9 +100,16 @@ def worker(case,app,trial,device_args,reopen):
     row["completed"]=row["success"] and case["kind"] not in PROBES
     return row
 
-def header(platform):
+def panel(extra):
+    if extra:
+        check(extension.seal()==EXTRA,"changed native extension")
+        return extension.matrix()
     check(seal()==EXPECTED,"changed native matrix")
-    return dict(platform=platform,seal=EXPECTED,rows=[[c["arm"],c["id"]] for c,_ in matrix()])
+    return matrix()
+
+def header(platform,extra=False):
+    return dict(platform=platform,seal=EXTRA if extra else EXPECTED,
+                rows=[[c["arm"],c["id"]] for c,_ in panel(extra)])
 
 def summary(rows):
     out={}
@@ -113,11 +123,12 @@ def summary(rows):
                       missed=[r["id"] for r in group if not r["success"]])
     return out
 
-def score(platform,rows):
-    check(len(rows)==26 and rows[0]==header(platform),"incomplete or stale log")
-    trials=set()
+def score(platform,rows,*,extra=False,trials=None):
+    tasks=panel(extra)
+    check(len(rows)==len(tasks)+2 and rows[0]==header(platform,extra),"incomplete or stale log")
+    if trials is None: trials=set()
     errors=[]
-    for r,(c,app) in zip(rows[1:-1],matrix(),strict=True):
+    for r,(c,app) in zip(rows[1:-1],tasks,strict=True):
         t=r["trial"]
         check(re.fullmatch("[0-9a-f]{32}",t) and t not in trials and
               all(c[k]==r[k] for k in ("arm","kind","id")),"nonce or task mismatch")
@@ -140,18 +151,28 @@ def score(platform,rows):
             errors.append(c["id"])
     end=summary(rows[1:-1])
     check(end==rows[-1],"summary mismatch")
-    print(json.dumps(dict(verified=platform,**end,errors=errors)),flush=True)
-    return int(bool(errors) or any(g["probes"]!=4 for g in end.values()) or end["gated"]["completed"]!=8)
+    print(json.dumps(dict(verified=platform,panel="extension" if extra else "original",**end,errors=errors)),flush=True)
+    probes=0 if extra else 4
+    return int(bool(errors) or any(g["probes"]!=probes for g in end.values()) or end["gated"]["completed"]!=8)
 
-def run(platform,out,attempt):
+def score_all(platform,rows,expanded):
+    if not expanded:
+        return score(platform,rows)
+    seen=set()
+    split=len(panel(False))+2
+    original=score(platform,rows[:split],trials=seen)
+    additional=score(platform,rows[split:],extra=True,trials=seen)
+    return original | additional
+
+def run_panel(platform,out,attempt,extra):
     log=[]
     def emit(r):
         line=json.dumps(r,ensure_ascii=False)
         print(line,file=out,flush=True)
         if out is not sys.stdout: print(line,flush=True)
         log.append(r)
-    emit(header(platform))
-    for case,app in matrix():
+    emit(header(platform,extra))
+    for case,app in panel(extra):
         trial=secrets.token_hex(16)
         start=time.monotonic()
         try:
@@ -162,9 +183,19 @@ def run(platform,out,attempt):
         row.update(arm=case["arm"],elapsed=round(time.monotonic()-start,3))
         emit(row)
     emit(summary(log[1:]))
-    # Only the 26 closed records go to the JSONL file.
+    return log
+
+def expanded():
+    return os.environ.get("PD_FIELD4_EXTENSION")=="1"
+
+def run(platform,out,attempt):
+    # Always finish both panels, even after an early stop or a route miss.
+    include=expanded()
+    if include: panel(True)
+    log=run_panel(platform,out,attempt,False)
+    if include: log.extend(run_panel(platform,out,attempt,True))
     with redirect_stdout(sys.stderr):
-        return score(platform,log)
+        return score_all(platform,log,include)
 
 def ios_run(a):
     ios.simulator_check(a.simulator,a.fixture)
@@ -197,9 +228,11 @@ def main():
     p=sub.add_parser("check")
     p.add_argument("platform",choices=["ios","android"])
     p.add_argument("file",type=Path)
+    p.add_argument("--expanded",action="store_true")
     a=parser.parse_args()
     if a.cmd=="check":
-        return score(a.platform,[json.loads(s,object_pairs_hook=_unique) for s in a.file.read_text().splitlines()])
+        return score_all(a.platform,[json.loads(s,object_pairs_hook=_unique) for s in a.file.read_text().splitlines()],
+                         a.expanded or expanded())
     if a.cmd=="ios":return ios_run(a)
     return run("android",sys.stdout,lambda c,app,t:android.exercise(a.serial,c,app,t,driver=worker))
 

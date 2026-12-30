@@ -65,10 +65,10 @@ def compatible(row,text):
     return True
 
 
-def _equals(ink,np):
+def _equals(ink,np,*,gap=.24):
     # Exactly two separated, overlapping horizontal strokes, with Han ink on both sides.
     cols=np.flatnonzero(ink.any(axis=0))
-    gaps=np.flatnonzero(np.diff(cols)>.24*ink.shape[0])
+    gaps=np.flatnonzero(np.diff(cols)>gap*ink.shape[0])
     if len(gaps)!=2:return False
     eq=ink[:,cols[gaps[0]+1]:cols[gaps[1]]+1]
     if not .3*ink.shape[0]<=eq.shape[1]<=.85*ink.shape[0]:return False
@@ -131,6 +131,7 @@ def supplement(frame,words,read,norm,primary=()):
     cells=os.environ.get("PD_FIELD4_PIXEL_CELLS")=="1"
     if cells:
         from pocketdive_routes.cells import split_control,broken_value
+    ios=os.environ.get("PD_FIELD4_IOS_ROWS")=="1"
     out=list(words)
     for index,box in enumerate(boxes):
         x,y,w,h=box
@@ -154,14 +155,20 @@ def supplement(frame,words,read,norm,primary=()):
         if index==0:
             if (len(boxes)<3 or boxes[1][1]<y+2*h or
                 any(t.confidence>=80 for t in ocr_labels(old))):continue
-        elif (not _equals(rgb[y:y+h,x:x+w,1]<153,np) or
-              old and all(t['confidence']>=80 for t in old) and '=' in _row(old)):continue
-        proposal=_confirmed(frame,rgb,box,read,cv2,np,index!=0)
-        if not proposal:continue
+        else:
+            if old and all(t['confidence']>=80 for t in old) and '=' in _row(old):continue
+            ink=rgb[y:y+h,x:x+w,1]<153
+            standard=_equals(ink,np)
+            if not standard and not (ios and _equals(ink,np,gap=.34)):continue
+        proposal=_confirmed(frame,rgb,box,read,cv2,np,index!=0) if index==0 or standard else None
+        if not proposal or not (compatible(old,proposal[0]) and compatible(initial,proposal[0])):
+            if ios:
+                from .ios_rows import corroborate
+                proposal=corroborate(frame,rgb,box,(old,initial),index!=0,read,cv2,np)
+                if not proposal:continue
+            elif not (proposal and cells and index>0 and _row(old)==_row(initial) and
+                      broken_value(frame,rgb,box,initial,proposal[0],read,cv2,np)):continue
         text,confidence=proposal
-        if not compatible(old,text) or not compatible(initial,text):
-            if not (cells and index>0 and _row(old)==_row(initial) and
-                broken_value(frame,rgb,box,initial,text,read,cv2,np)):continue
         others=[t for t in out if t not in old]
         prior=list(ocr_labels(old))+list(ocr_labels(initial))
         if index==0:
@@ -171,6 +178,8 @@ def supplement(frame,words,read,norm,primary=()):
             if any(label_key(t['text'])==key or _canonical(label_key(t['text'])).startswith(key+'=')
                    for t in others):raise RuntimeError("ambiguous state row")
             blocked={text,key,*(label_key(t['text']) for t in old),*(t.text for t in prior)}
+            if ios:
+                blocked.update([_row(old),_row(initial),*(label_key(t['text']) for t in initial)])
             others.append(dict(text=text,box=list(box),confidence=confidence,readback_only=True,
                           veto_labels=sorted(blocked),line=['verified-state',str(index)],word_number=1,
                           center=[norm(x+w/2,frame.width),norm(y+h/2,frame.height)]))

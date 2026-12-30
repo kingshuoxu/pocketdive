@@ -28,6 +28,24 @@ def trusted(package):
         ReadOnlyPeers(package,build,"Fitting Room",("North","West","South"),True),
         ReadOnlyPeers(package,build,"服装展厅",("东门","南门","西门"),True)))
 
+class StopDiagnostic(NativeSource):
+    """Keep only the last synthetic frame. No extra read, input or task hints."""
+    last = None
+
+    def next(self, since, seconds):
+        seq, ts, frame = super().next(since, seconds)
+        self.last = frame
+        return seq, ts, frame
+
+    def save(self):
+        if self.last is None:
+            return
+        directory = Path(os.environ["PD_SYNTHETIC_STOPS"])
+        directory.mkdir(exist_ok=True)
+        data = self.last.png()
+        (directory / (hashlib.sha256(data).hexdigest()+".png")).write_bytes(data)
+
+
 def main():
     parser=argparse.ArgumentParser()
     d=parser.add_mutually_exclusive_group(required=True)
@@ -46,6 +64,8 @@ def main():
     require_test_device(device,a)
     device.assert_foreground()
     os.environ["PD_FIELD4_READ_ONLY_ROWS"]="1"
+    if a.ios_session and a.lang=="chi_sim":
+        os.environ["PD_FIELD4_IOS_ROWS"]="1"
     if a.serial and a.lang=="chi_sim":
         os.environ["PD_FIELD4_PIXEL_CELLS"]="1"
     kw=dict(max_calls=4,approved_goal=a.approval)
@@ -56,7 +76,14 @@ def main():
         planner=ReferentPlanner(url,"local-qwen",selection_policy="advisory",
                                     trusted_host=trusted(a.package),**kw)
     def emit(line): print(line,flush=True)
-    source=NativeSource(device)
+    diagnostic=(a.package in SOURCES and os.environ.get("GITHUB_ACTIONS")=="true" and
+                os.environ.get("PD_SYNTHETIC_STOPS") and a.arm=="gated")
+    source=StopDiagnostic(device) if diagnostic else NativeSource(device)
+    if a.ios_session:
+        # Two independent captures can outlast a 12 s OCR subprocess timeout.
+        # Allow a second observation, never another dispatch. The 240 s task
+        # cap, 3 s frame freshness and in-loop timeout limits stay in force.
+        source.verification_seconds=36
     start=time.monotonic()
     try:
         result=run_goal(device,source,planner,a.goal,a.lang,8,240,emit=emit,authorize=True,
@@ -65,6 +92,9 @@ def main():
         result=dict(completed=False,reason=str(exc)[:180],persistence_verified=False)
     finally:
         if hasattr(source,"close"): source.close()
+    if diagnostic and not result["completed"] and result.get("reason") not in (
+            "persistence readback mismatch","untrusted or ambiguous screen"):
+        source.save()
     result.update(plan_source=planner.plan_source,model_calls=planner.calls,vision_calls=planner.vision_calls,
                   goal_source=planner.actions.origin,policy_trace=planner.actions.steps,
                   model_queries=planner.actions.queries,peers=getattr(planner,"peer_observations",[]),
