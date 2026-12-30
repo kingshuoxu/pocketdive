@@ -62,7 +62,11 @@ def main():
         if key=='clock':
             act=overflow(f,rows)
             a=phone.screenshot()
-            b=phone.screenshot()
+            for _ in range(6):
+                b=phone.screenshot()
+                if a==b:break
+                a=b
+            else:raise RuntimeError("unstable pair")
             require(a==b and act==overflow(b,rows),'unstable icon')
             phone.act(b,act)
             time.sleep(2)
