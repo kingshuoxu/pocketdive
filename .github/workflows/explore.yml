@@ -46,3 +46,52 @@ jobs:
           path: expedition/
           if-no-files-found: error
           retention-days: 7
+  ios:
+    if: "contains(github.event.head_commit.message, '[explore]') && !contains(github.event.head_commit.message, '[android-only]')"
+    timeout-minutes: 60
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      PD_SIMULATOR_CPU: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The Intel image otherwise builds ffmpeg and its toolchain from source.
+      - name: Install prebuilt screenshot and OCR tools
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
+        id: native
+        with:
+          environment-name: pd-tools
+          create-args: -c conda-forge ffmpeg=7 tesseract=5
+          init-shell: none
+          cache-environment: false
+          cache-downloads: false
+      - name: Expose just ffmpeg and tesseract to the simulator script
+        env:
+          NATIVE_ROOT: ${{ steps.native.outputs.environment-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NATIVE_ROOT"
+          mkdir "$RUNNER_TEMP/ocr-bin"
+          for tool in ffmpeg tesseract; do
+            test -x "$NATIVE_ROOT/bin/$tool"
+            ln -s "$NATIVE_ROOT/bin/$tool" "$RUNNER_TEMP/ocr-bin/$tool"
+          done
+          echo "$RUNNER_TEMP/ocr-bin" >> "$GITHUB_PATH"
+      - name: Explore iOS Settings
+        run: bash evals/explore/ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-explore
+          path: expedition/
+          if-no-files-found: error
+          retention-days: 7

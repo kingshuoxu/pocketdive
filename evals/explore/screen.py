@@ -1,0 +1,172 @@
+"""Joint native and visual grounding on the reviewed English simulator builds."""
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+import xml.etree.ElementTree as ET
+
+import cv2
+import numpy as np
+
+from pocket_dive import Frame, norm, ocr
+from pocketdive_routes.explore import View, check, key
+from .calibrate import overflow
+
+
+# A vocabulary of permitted navigation rows, not a route table.
+NAV={
+    'android':{'display','accessibility','system','languages and input','languages','advanced',
+               'date and time','magnification','font size','display size'},
+    'clock':{'about','settings'},
+    'ios':{'general','accessibility','about','keyboard','keyboards','language and region',
+           'motion','display and text size','zoom','fonts','spoken content','accessibility shortcut'}
+}
+BUNDLE={'android':'com.android.settings','clock':'org.fossify.clock','ios':'com.apple.Preferences'}
+
+
+def ios_nodes(xml,w,h):
+    root=ET.fromstring(xml)
+    app=next((e for e in root.iter() if e.tag=='XCUIElementTypeApplication'),None)
+    check(app is not None and app.get('name')=='Settings','not Settings source')
+    def num(e,k):return float(e.get(k,'0'))
+    sx=w/num(app,'width')
+    sy=h/num(app,'height')
+    check(abs(sx-sy)<.02 and 1<=sx<=4,'unexpected XCTest scale')
+    rows=[]
+    def visit(e,parent):
+        if e.get('visible')=='false':return
+        role=e.tag.replace('XCUIElementType','')
+        check(role not in ('Alert','Sheet','SecureTextField','Keyboard'),'unexpected overlay')
+        x,y=num(e,'x'),num(e,'y')
+        box=[round(x*sx),round(y*sy),round((x+num(e,'width'))*sx),round((y+num(e,'height'))*sy)]
+        i=len(rows)
+        rows.append(dict(role=role,text=e.get('label') or '',desc=e.get('name') or '',
+                         rect=box,click=role in ('Cell','Button','Link'),check=role in ('Switch','Slider','Stepper'),
+                         scroll=role in ('CollectionView','Table','ScrollView'),
+                         enabled=e.get('enabled')=='true',parent=parent,id=''))
+        for child in e:visit(child,i)
+    visit(app,-1)
+    check(1<len(rows)<1200,'unexpected tree')
+    return dict(package=BUNDLE['ios'],nodes=rows)
+
+
+def chain(nodes,i):
+    while i!=-1:
+        yield i
+        j=nodes[i]['parent']
+        check(type(j)==int and -1<=j<i,'bad ancestor')
+        i=j
+
+
+def action_for(box,w,h):
+    left,top,right,bottom=box
+    x,y=(left+right)//2,(top+bottom)//2
+    check(0<=left<x<right<=w and 0<=top<y<bottom<=h,'offscreen target')
+    return dict(action='tap',x=norm(x,w),y=norm(y,h))
+
+
+def view_hash(nodes):
+    # Time and live values must not be evidence of a transition.
+    items=[(r['role'],key(r['text']),key(r['desc']),r['rect']) for r in nodes
+           if (r['text'] or r['desc']) and not re.search(r'\d',r['text']+r['desc'])]
+    return hashlib.sha256(json.dumps(items,sort_keys=True).encode()).hexdigest()[:20]
+
+
+def recognize(frame,box,expect):
+    """OCR in a measured line box. The expected label is never a recognition hint."""
+    w,h=frame.width,frame.height
+    rgb=np.frombuffer(frame.rgb,np.uint8).reshape(h,w,3)
+    l,t,r,b=box
+    if not (0<=l<r<=w and 0<=t<b<=h and b-t>=8):return None
+    for pad,zoom in [(0,44),(2,66),(0,84)]:
+        tile=rgb[max(0,t-pad):min(h,b+pad),max(0,l-pad):min(w,r+pad)]
+        g=cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY)
+        if np.median(g)<125:g=255-g
+        if g.max()-g.min()<40:return None
+        # Remove the empty margins but keep word boundaries.
+        ys,xs=np.where(g<135)
+        if len(xs)<5:continue
+        g=g[ys.min():ys.max()+1,xs.min():xs.max()+1]
+        factor=min(5,zoom/max(1,g.shape[0]))
+        g=cv2.resize(g,None,fx=factor,fy=factor,interpolation=cv2.INTER_CUBIC)
+        g=cv2.copyMakeBorder(g,12,12,15,15,cv2.BORDER_CONSTANT,value=255)
+        words=ocr(Frame(g.shape[1],g.shape[0],cv2.cvtColor(g,cv2.COLOR_GRAY2RGB).tobytes()),'eng',psm=7)
+        tokens=[s for s in words if key(s['text']) or '&' in s['text']]
+        text=' '.join(s['text']for s in tokens)
+        if key(text)==expect and tokens and min(a['confidence'] for a in tokens)>=65:
+            return dict(raw=text,confidence=min(a['confidence'] for a in tokens),rect=box)
+    return None
+
+
+@dataclass
+class Screen:
+    view: View
+    options: dict
+    proof: dict
+    back: dict
+    goal: dict
+    frame: Frame
+    native: dict
+
+
+def read(frame,native,app,target,title_goal=False):
+    w,h=frame.width,frame.height
+    check(native['package']==BUNDLE[app] and (w,h)==((750,1334) if app=='ios' else (480,800)),
+          'unexpected screen identity')
+    rows=native['nodes']
+    check(0<len(rows)<1200,'empty or excessive hierarchy')
+    paths=[list(chain(rows,i)) for i in range(len(rows))]
+    unsafe={j for i,row in enumerate(rows) if row['check'] or row['role'].endswith(('SeekBar','Switch'))
+            for j in paths[i]}
+    options={}
+    evidence={}
+    back={}
+    goal={}
+    found={}
+    target=key(target)
+    can_scroll=False
+    if app=='clock' and any(r['desc']=='More options' for r in rows):
+        options['more options']=overflow(frame,rows)
+        evidence['more options']={'raw':'three vertical dots'}
+    for i,r in enumerate(rows):
+        l,t,right,b=r['rect']
+        role=r['role']
+        ancestors=[rows[j]for j in paths[i]]
+        nav=any(a['role']=='NavigationBar'for a in ancestors)
+        if r['scroll'] and b-t>h*.4 and right-l>w*.65:can_scroll=True
+        if (app=='ios' and role=='Button' and nav and l<.13*w and right<.6*w
+                and t<h*.13 and r['enabled'] and not r['check'] and l>=0 and b>t>=0):
+            check(not back,'ambiguous back')
+            back=action_for(r['rect'],w,h)
+        if not r['enabled'] or right<=l or b<=t or t<.021*h or b>h or l<0 or right>w:continue
+        s=key(r['text'])
+        if not s or (s!=target and s not in NAV[app]):continue
+        # Prefer the innermost text node to cells containing other values.
+        if app=='ios' and role not in ('StaticText','Button','Cell','Other'):continue
+        if app=='ios' and role in ('Cell','Other','Button') and any(
+                i in paths[k][1:] and key(n['text'])==s for k,n in enumerate(rows)):continue
+        if app!='ios' and not role.endswith('TextView'):continue
+        parents=[j for j in paths[i] if rows[j]['click']]
+        button=parents[0] if parents else None
+        heading=(nav if app=='ios' else t<.14*h and button is None and r['id']!='android:id/title')
+        if s==target and ((title_goal and heading) or (not title_goal and not nav)):
+            sample=recognize(frame,r['rect'],s)
+            if sample:
+                check(not goal,'ambiguous destination')
+                goal=dict(text=s,role=role,heading=heading,visual=sample)
+        if s not in NAV[app] or heading or nav or button is None:continue
+        container=rows[button]
+        if button in unsafe or not container['enabled'] or any(n['check']for n in ancestors):continue
+        if app=='ios' and container['role'] not in ('Cell','Button'):continue
+        left,top,rv,bt=container['rect']
+        if not (t>=.075*h and b<=h-.007*h and left<=l<right<=rv and top<=t<b<=bt and bt-top<.26*h):continue
+        found.setdefault(s,[]).append((r,button))
+    for s,values in found.items():
+        check(len(values)==1,'ambiguous navigation label')
+        r,button=values[0]
+        sample=recognize(frame,r['rect'],s)
+        if not sample:continue
+        options[s]=action_for(r['rect'],w,h)
+        evidence[s]=dict(**sample,button=rows[button]['rect'])
+    return Screen(View(tuple(options),can_scroll and app!='clock',bool(back) or app!='ios',view_hash(rows)),
+                  options,evidence,back,goal,frame,native)
