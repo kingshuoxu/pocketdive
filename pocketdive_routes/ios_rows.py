@@ -118,7 +118,7 @@ def corroborate(frame, rgb, box, rows, state, read, cv2, np):
     if not all(seg and PAIR.fullmatch(seg[0]) for seg in segments):
         return
     text = "=".join(seg[0] for seg in segments)
-    whole = consensus(engine, img, (.20, .25, .30, .35, .40), 90, np, cv2)
+    whole = consensus(engine, img, (.05, .10, .15, .20, .25, .30, .35, .40), 90, np, cv2)
     if not whole or whole[0] != text:
         return
     # Do not override a different proposed mapping. Only an identical row
