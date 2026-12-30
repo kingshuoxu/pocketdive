@@ -169,3 +169,32 @@ class ReadOnlyTests(unittest.TestCase):
             self.assertFalse(result.goal['enabled'])
             with self.assertRaises(Stop):
                 proposal(result,Move('open','display','test'),'android',())
+
+class RecoveryTests(unittest.TestCase):
+    def test_redirect_uses_only_observed_unvisited_sibling(self):
+        hints=iter(('wrong','other'))
+        p=Explorer('find','item',lambda *args:next(hints),deadline=time.monotonic()+5)
+        root=View(('wrong','other'),True,False,'root')
+        branch=View(('one','two'),True,True,'branch')
+        path=p.record((),root,p.decide((),root),branch)
+        back=p.decide(path,branch)
+        self.assertEqual(back.kind,'back')
+        path=p.record(path,branch,back,root)
+        self.assertEqual(p.decide(path,root).value,'other')
+        self.assertNotEqual(p.decide(path,View(('wrong',),True,False,'moved')).kind,'open')
+
+    def test_unknown_delivery_stops_other_trials(self):
+        import io,json
+        from unittest.mock import Mock
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from evals.explore.run import run_app
+        app=Mock()
+        buf=io.StringIO()
+        with TemporaryDirectory() as tmp,patch('evals.explore.run.ROOT',Path(tmp)), \
+                patch('evals.explore.run.trial',side_effect=TimeoutError('uncertain')) as run:
+            self.assertFalse(run_app(app,'ios',buf))
+            self.assertEqual(run.call_count,1)
+            app.restart.assert_not_called()
+        self.assertEqual(len(buf.getvalue().splitlines()),5)
+        self.assertFalse(any(json.loads(line)['success'] for line in buf.getvalue().splitlines()))

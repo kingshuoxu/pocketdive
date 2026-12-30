@@ -13,6 +13,14 @@ from .screen import BUNDLE
 
 
 class Droid(Android):
+    def restart(self):
+        self.assert_foreground()
+        check(self.package==BUNDLE['android'] and self.shell('getprop','ro.kernel.qemu').strip()=='1',
+              'only disposable Settings can restart')
+        self.shell('am','start','-W','-S','-n',self.package+'/.Settings',timeout=25)
+        time.sleep(4)
+        self.assert_foreground()
+
     def assert_foreground(self):
         if self.package!=BUNDLE['clock']:
             return super().assert_foreground()

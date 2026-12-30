@@ -70,8 +70,12 @@ def observe(d,app,target,title,deadline,folder,idx):
     try:
         frame=stable(d,deadline)
     except Stop:
-        save(folder,name+'-unverified',capture(d,deadline))
-        raise
+        frame=capture(d,deadline)
+        # A moving illustration may prevent identical frames. Only passive
+        # terminal evidence is allowed. This frame must never supply input.
+        if app!='android' or not read(frame,native,app,target,title).goal:
+            save(folder,name+'-unverified',frame)
+            raise
     rgb=save(folder,name,frame)
     s=read(frame,native,app,target,title)
     report=dict(id=name,frame=rgb,view=asdict(s.view),evidence=s.proof,goal=s.goal,back=s.back)
@@ -122,7 +126,7 @@ def trial(d,app,case,path,row,folder):
     deadline=time.monotonic()+340
     adviser=LocalHint({'ios':'iPhone iOS Settings','android':'Android 9 Settings','clock':'Fossify Clock'}[app])
     # Adjustment previews and About are leaf pages, not transit menus.
-    leaves={'android':('font size','display size'),'clock':('settings','about'),'ios':('about',)}
+    leaves={'android':('font size','display size'),'clock':('settings','about'),'ios':()}
     policy=Explorer(query,target,adviser,deadline=deadline,terminal_only=leaves[app])
     row.update(hints=adviser.log,initial_path=path,observations=[],actions=[],goal_type='title' if title else 'row')
     idx=0
@@ -138,6 +142,7 @@ def trial(d,app,case,path,row,folder):
         else:
             raise Stop('unapproved input was authorized')
     leaving=bool(path)
+    rescans=0
     while True:
         if screen.goal and not leaving:
             # This readback runs after the policy has stopped and has no input rights.
@@ -152,7 +157,21 @@ def trial(d,app,case,path,row,folder):
             row['success']=row['verified_changes']>=2
             return path
         move=policy.decide(path,screen.view,retrace=leaving)
-        frame,action,digest=check_action(d,app,screen,move,path,deadline,folder,idx)
+        try:
+            frame,action,digest=check_action(d,app,screen,move,path,deadline,folder,idx)
+        except Stop as exc:
+            if str(exc) not in ('native menu moved','control attributes changed','changed navigation on refreshed screen') or rescans>=3:
+                raise
+            # No action was sent. Discard the entire stale observation and
+            # require a fresh decision plus all input checks on the new one.
+            rescans+=1
+            row.setdefault('invalidations',[]).append([idx,screen.view.signature,str(exc)])
+            screen,item=observe(d,app,target,title,deadline,folder,idx)
+            if idx:
+                prev=row['observations'][-2]['view']['signature']
+                check((prev!=screen.view.signature)==row['actions'][-1]['changed'],'lost prior transition')
+            row['observations'][-1]=item
+            continue
         record=dict(path=path,move=asdict(move),command=action,guard=digest,dispatched=True)
         row['actions'].append(record)
         print(uid,idx,screen.view.labels,move,flush=True)
@@ -176,19 +195,32 @@ def run_app(d,app,log):
     path=()
     good=True
     stopped=False
-    for uid,query,target in tasks()[app]:
+    for index,(uid,query,target) in enumerate(tasks()[app]):
         folder=ROOT/uid
         folder.mkdir()
         row=dict(key=uid,query=query,target=target,app=app,success=False,arrived=False)
         start=time.monotonic()
         try:
             check(not stopped,'session stopped after prior uncertainty')
+            if index and app in ('ios','android'):
+                stopped=True
+                d.restart()
+                stopped=False
+                path=()
+                row['fresh_launch']=True
             path=trial(d,app,(uid,query,target),path,row,folder)
         except Exception as exc:
             row['error']=type(exc).__name__+': '+str(exc)[:185]
             # An uncertain input or an unverified application must end this session.
             # A cleanly exhausted root is safe to inspect for the next goal.
-            stopped=not (isinstance(exc,Stop) and str(exc)=='menu exhausted')
+            clean=('menu exhausted','model budget','model veto','invalid hint','repeated state','depth limit',
+                   'insufficient time for local hint','exploration budget','native menu moved',
+                   'changed navigation on refreshed screen','control attributes changed','no stable frame pair',
+                   'destination not confirmed','unverified open','unverified back','unable to return from prior goal',
+                   'scroll would cross an adjustable control')
+            receipts=all(a.get('returned') for a in row.get('actions',[]))
+            stopped=stopped or not (receipts and isinstance(exc,Stop) and
+                    (str(exc)=='menu exhausted' or (app in ('android','ios') and str(exc) in clean)))
             if not stopped:path=()
         row['seconds']=round(time.monotonic()-start,2)
         good &= row['success']

@@ -17,6 +17,13 @@ from .screen import BUNDLE,ios_nodes
 
 
 class Apple(IOSTestDevice):
+    def restart(self):
+        self.assert_foreground()
+        for verb in ('terminateApp','launchApp'):
+            self.request('/execute/sync',{'script':'mobile: '+verb,'args':[{'bundleId':self.bundle}]},timeout=60)
+        time.sleep(5)
+        self.assert_foreground()
+
     def native(self):
         self.assert_foreground()
         tree=self.request('/source',timeout=35,cap=6_000_000)
@@ -51,7 +58,7 @@ def session():
             phone=Apple(SERVER,sid,BUNDLE['ios'])
             def launch():
                 phone.request('/execute/sync',{'script':'mobile: launchApp','args':[{'bundleId':BUNDLE['ios']}]},timeout=60)
-                time.sleep(4)
+                time.sleep(12)
                 phone.assert_foreground()
             launch()
             yield phone
