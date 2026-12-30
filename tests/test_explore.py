@@ -198,3 +198,30 @@ class RecoveryTests(unittest.TestCase):
             app.restart.assert_not_called()
         self.assertEqual(len(buf.getvalue().splitlines()),5)
         self.assertFalse(any(json.loads(line)['success'] for line in buf.getvalue().splitlines()))
+
+class DiscoveryTests(unittest.TestCase):
+    def test_subtitles_only_rank_existing_rows(self):
+        p=Explorer('locate archived emails','archive',lambda *a:'',deadline=time.monotonic()+5)
+        home=View(('file','tools'),True,True,'a',(('file','contacts'),('tools','emails and alerts'),
+                                                 ('erase','archive emails')))
+        self.assertEqual(p.decide((),home),Move('open','tools','observed subtitle match'))
+        self.assertNotIn('erase',p.locations[()])
+
+    def test_scroll_back_to_previously_observed_branch(self):
+        p=Explorer('find recordings','recordings',lambda *a:'',deadline=time.monotonic()+5)
+        first=View((),True,False,'first')
+        last=View(('audio',),True,False,'last')
+        p.record((),first,p.decide((),first),last)
+        p.decide((),last)
+        p.record((),last,Move('up','','test'),first)
+        self.assertEqual(p.decide((),first),Move('down','','return to unvisited options'))
+        p.consumed.add(((),'audio'))
+        self.assertIsNone(p.frontier((),'first'))
+
+    def test_ranker_cannot_invent_a_row(self):
+        class Bad:
+            def __call__(self,*args):return ''
+            def rank(self,*args):return 'erase'
+        p=Explorer('find help','help',Bad(),deadline=time.monotonic()+5)
+        view=View(('one','two'),True,False,'a',(('one','other'),))
+        self.assertEqual(p.decide((),view).kind,'down')

@@ -55,6 +55,8 @@ python3 pocket_dive.py --serial YOUR_SERIAL --package com.example.yourtestapp \
 
 [移动端稳定性验证](docs/mobile-stability.md)在 Android 和 iOS 模拟器上分别连续运行 20 次跨应用设置和多字段输入，逐次核对重开后的值与原生操作计数。
 
+[多步只读探索](docs/read-only-exploration.md)支持在云端模拟器中逐屏查找、滚动、走错后返回和终点回读。当前覆盖 Android 设置、Fossify Clock 和 iOS 设置。
+
 ### 自带大模型（BYOM）
 
 用户可以自选 OpenAI-compatible Chat Completions 服务，包括本机 Ollama/LM Studio 或自己的 HTTPS API 服务。模型名和 Base URL 由用户配置，PocketDive 不内置任何 API Key，不需要在 GitHub 增加 Secret。

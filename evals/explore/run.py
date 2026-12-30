@@ -122,7 +122,7 @@ def execute(d,app,frame,action,deadline):
 
 def trial(d,app,case,path,row,folder):
     uid,query,target=case
-    title=app=='clock' or app=='android' and key(target) in ('font size','display size')
+    title=app=='clock' or app=='android' and key(target) in ('font size','display size','magnify with triple tap')
     deadline=time.monotonic()+340
     adviser=LocalHint({'ios':'iPhone iOS Settings','android':'Android 9 Settings','clock':'Fossify Clock'}[app])
     # Adjustment previews and About are leaf pages, not transit menus.

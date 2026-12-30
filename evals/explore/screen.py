@@ -78,7 +78,7 @@ def recognize(frame,box,expect):
     rgb=np.frombuffer(frame.rgb,np.uint8).reshape(h,w,3)
     l,t,r,b=box
     if not (0<=l<r<=w and 0<=t<b<=h and b-t>=8):return None
-    for pad,zoom in [(0,44),(2,66),(0,84)]:
+    for pad,zoom in [(0,44),(2,66),(0,84),(0,None)]:
         tile=rgb[max(0,t-pad):min(h,b+pad),max(0,l-pad):min(w,r+pad)]
         g=cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY)
         if np.median(g)<125:g=255-g
@@ -89,8 +89,9 @@ def recognize(frame,box,expect):
         # Remove the empty margins but keep word boundaries.
         ys,xs=np.where(g<135)
         if len(xs)<5:continue
-        g=g[ys.min():ys.max()+1,xs.min():xs.max()+1]
-        factor=min(5,zoom/max(1,g.shape[0]))
+        if zoom:
+            g=g[ys.min():ys.max()+1,xs.min():xs.max()+1]
+        factor=min(5,zoom/max(1,g.shape[0])) if zoom else 3
         g=cv2.resize(g,None,fx=factor,fy=factor,interpolation=cv2.INTER_CUBIC)
         g=cv2.copyMakeBorder(g,12,12,15,15,cv2.BORDER_CONSTANT,value=255)
         words=ocr(Frame(g.shape[1],g.shape[0],cv2.cvtColor(g,cv2.COLOR_GRAY2RGB).tobytes()),'eng',psm=7)
@@ -184,6 +185,7 @@ def read(frame,native,app,target,title_goal=False):
         left,top,rv,bt=container['rect']
         if not (t>=(.035 if popup else .075)*h and b<=h-.007*h and left<=l<right<=rv and top<=t<b<=bt and bt-top<.26*h):continue
         found.setdefault(s,[]).append((r,button))
+    captions=[]
     for s,values in found.items():
         check(len(values)==1,'ambiguous navigation label')
         r,button=values[0]
@@ -192,5 +194,21 @@ def read(frame,native,app,target,title_goal=False):
         options[s]=action_for(r['rect'],w,h)
         evidence[s]=dict(**sample,button=rows[button]['rect'])
         if popup:evidence[s]['source']='owned_list_item'
-    return Screen(View(tuple(options),can_scroll and app!='clock',bool(back) or app!='ios',view_hash(rows)),
+        if app=='android':
+            # A corroborated subtitle can help rank its own row only. It
+            # never enters the menu or supplies tap coordinates.
+            summaries=[n for k,n in enumerate(rows) if n['id']=='android:id/summary' and
+                       n['parent']==r['parent'] and button in paths[k] and n['role'].endswith('TextView')
+                       and n['enabled'] and not n['check'] and 3<len(n['text'])<=80]
+            if len(summaries)==1:
+                n=summaries[0]
+                caption=key(n['text'])
+                l,t,x,y=n['rect']
+                L,T,R,B=rows[button]['rect']
+                if caption and L<=l<x<=R and T<=r['rect'][3]<=t<y<=B:
+                    description=recognize(frame,n['rect'],caption)
+                    if description:
+                        captions.append((s,caption))
+                        evidence[s]['subtitle']=description
+    return Screen(View(tuple(options),can_scroll and app!='clock',bool(back) or app!='ios',view_hash(rows),tuple(captions)),
                   options,evidence,back,goal,frame,native)
