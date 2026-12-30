@@ -102,6 +102,36 @@ def recognize(frame,box,expect):
     return None
 
 
+def read_button(frame,box,expect):
+    """Read a button caption without creating a click capability.
+
+    Icon + text buttons may include a separate leading glyph. Accept only
+    an isolated square mark with an empty gutter before the entire line.
+    """
+    direct=recognize(frame,box,expect)
+    if direct:return direct
+    l,t,r,b=box
+    if not (0<=l<r<=frame.width and 0<=t<b<=frame.height and r-l>2*(b-t)):return
+    tile=np.frombuffer(frame.rgb,np.uint8).reshape(frame.height,frame.width,3)[t:b,l:r]
+    gray=cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY).astype(np.int16)
+    mask=np.abs(gray-np.median(gray))>50
+    spans=np.flatnonzero(np.diff(np.pad(mask.any(axis=0).astype(np.int8),1))).reshape(-1,2)
+    if len(spans)<3:return
+    x,y=spans[0]
+    icon_rows=np.flatnonzero(mask[:,x:y].any(axis=1))
+    height=icon_rows[-1]-icon_rows[0]+1
+    mark=mask[:,x:y]
+    # A plus icon has solid strokes in both axes. Never strip an ordinary
+    # word, punctuation, or a multi-part prefix to force a label match.
+    if not (8<=y-x<=b-t and abs((y-x)-height)<=2 and spans[1,0]-y>height
+            and y<=b-t and mark.sum(1).max()==y-x and mark.sum(0).max()==height
+            and abs(mark.sum(1).argmax()-icon_rows[0]-height//2)<=2
+            and abs(mark.sum(0).argmax()-(y-x)//2)<=2 and mark.sum()<height*(y-x)*.6):return
+    sub=[l+int(y)+1,t,r,b]
+    value=recognize(frame,sub,expect)
+    if value:return dict(value,rect=box,text_rect=sub)
+
+
 @dataclass
 class Screen:
     view: View
@@ -155,6 +185,13 @@ def read(frame,native,app,target,title_goal=False):
         if app=='ios' and role not in ('StaticText','Button','Cell','Other'):continue
         if app=='ios' and role in ('Cell','Other','Button') and any(
                 i in paths[k][1:] and key(n['text'])==s for k,n in enumerate(rows)):continue
+        if app=='android' and role=='android.widget.Button':
+            if s==target and not title_goal:
+                sample=read_button(frame,r['rect'],s)
+                if sample:
+                    check(not goal,'ambiguous destination')
+                    goal=dict(text=s,role=role,heading=False,enabled=r['enabled'],visual=sample)
+            continue
         if app!='ios' and not role.endswith('TextView'):continue
         parents=[j for j in paths[i] if rows[j]['click']]
         button=parents[0] if parents else None

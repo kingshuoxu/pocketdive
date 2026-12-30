@@ -225,3 +225,31 @@ class DiscoveryTests(unittest.TestCase):
         p=Explorer('find help','help',Bad(),deadline=time.monotonic()+5)
         view=View(('one','two'),True,False,'a',(('one','other'),))
         self.assertEqual(p.decide((),view).kind,'down')
+
+class ButtonReadingTests(unittest.TestCase):
+    def test_button_label_can_confirm_but_never_open(self):
+        row=dict(text='System',role='android.widget.Button',id='',parent=-1,rect=[0,160,480,230],
+                 desc='',enabled=True,click=True,check=False,scroll=False)
+        native=dict(package='com.android.settings',nodes=[row])
+        with patch('evals.explore.screen.read_button',return_value={'raw':'System'}):
+            s=read(Frame(480,800,b''),native,'android','System')
+            self.assertTrue(s.goal)
+            self.assertFalse(s.options)
+            with self.assertRaises(Stop):
+                proposal(s,Move('open','system','untrusted'),'android',())
+            self.assertFalse(read(Frame(480,800,b''),native,'android','System',True).goal)
+
+    def test_keep_ordinary_prefix(self):
+        import numpy as np
+        from evals.explore.screen import read_button
+        a=np.full((60,300,3),250,np.uint8)
+        a[25:27,20:34]=0
+        a[20:34,26:28]=0
+        a[18:34,60:71]=0
+        a[18:34,80:86]=0
+        def attempt():
+            with patch('evals.explore.screen.recognize',side_effect=[None,dict(raw='word')]):
+                return read_button(Frame(300,60,a.tobytes()),[0,0,300,60],'word')
+        self.assertEqual(attempt()['text_rect'],[35,0,300,60])
+        a[20:34,20:34]=0
+        self.assertIsNone(attempt())
