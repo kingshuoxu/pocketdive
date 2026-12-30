@@ -37,7 +37,11 @@ def authorize(labels, nodes):
         matching=[r for r in nodes if label_key(r["label"])==label]
         require(len(matching)==1,"ambiguous native target")
         node=matching[0]
-        for key in ("button","bounds"):
+        require(type(node.get("selected")) is bool,"missing selection state")
+        # Material exposes the current tab as selected text without a click
+        # action. This node is evidence only. All other tabs need a button.
+        for key in (("bounds",) if node["selected"] else ("button","bounds")):
+            require(key in node and len(node[key])==4, "missing actionable bounds")
             left,top,right,bottom=node[key]
             require(left<x<right and top<y<bottom and top>=700 and bottom<=800
                     and 0<=left<right<=480 and right-left<=150, "outside tab bounds")
