@@ -103,3 +103,26 @@ class SearchGuardTest(unittest.TestCase):
                     (focus,state.replace('clock','unknown'))]:
             with patch.object(d,'shell',side_effect=[a,b]),self.assertRaises(Stop):
                 d.assert_foreground()
+
+class PopupTests(unittest.TestCase):
+    def test_popup_is_not_a_destination(self):
+        rows=[]
+        def node(text,role,resource,parent,y):
+            rows.append(dict(text=text,desc='',role='android.widget.'+role,
+                             id='org.fossify.clock:id/'+resource if resource else '',
+                             parent=parent,enabled=True,rect=[296,y,460,y+22],
+                             click=False,check=False,scroll=False))
+        node('','ListView','',-1,42)
+        for y,text in ((54,'Settings'),(102,'About')):
+            node('','LinearLayout','content',0,y)
+            node(text,'TextView','title',len(rows)-1,y)
+        f=Frame(480,800,b'')
+        n=dict(package='org.fossify.clock',nodes=rows,popup=True,owner='10067')
+        with patch('evals.explore.screen.recognize',return_value={'raw':'abc'}):
+            result=read(f,n,'clock','Settings',True)
+            self.assertFalse(result.goal)
+            self.assertEqual(set(result.options),{'settings','about'})
+            rows[-1]['id']='foreign:id/title'
+            with self.assertRaises(Stop):read(f,n,'clock','Settings',True)
+            rows[-1]['text']='Reset'
+            with self.assertRaises(Stop):read(f,n,'clock','Settings',True)

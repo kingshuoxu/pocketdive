@@ -28,6 +28,8 @@ def proposal(screen,move,app,path):
         return screen.back if app=='ios' else {'action':'back'}
     if move.kind in ('down','up'):
         check(screen.view.can_scroll and app!='clock','unsupported scroll')
+        check(not any(n['role'].endswith(('SeekBar','Slider')) for n in screen.native['nodes']),
+              'scroll would cross an adjustable control')
         start,end=(770,335) if move.kind=='down' else (335,770)
         return dict(action='swipe',x=525,y=start,end_x=525,end_y=end)
     check(move.kind=='open' and move.value in screen.options and move.value in screen.proof and
@@ -68,29 +70,23 @@ def observe(d,app,target,title,deadline,folder,idx):
 
 
 def check_action(d,app,screen,move,path,deadline,folder,idx):
-    from .calibrate import overflow
     action=proposal(screen,move,app,path)
     native=d.native()
     check(view_hash(native['nodes'])==screen.view.signature,'native menu moved')
     fresh=stable(d,deadline)
     if fresh!=screen.frame:
-        # A ticking clock may change between planning and input. Require the
-        # exact full fresh pair, then independently re-ground the entire action.
-        check(app=='clock','screen changed during planning')
-        if move.value=='more options':
-            check(overflow(fresh,native['nodes'])==action,'clock toolbar changed')
-        else:
+        # Time changes, disappearing scroll bars and delayed layout updates
+        # invalidate the first observation. Reconstruct all capabilities from
+        # the new complete frame pair. Never dispatch from partial agreement.
+        for _ in range(3):
             new=read(fresh,native,app,'',False)
-            check(proposal(new,move,app,path)==action,'clock menu changed')
-            fresh2=stable(d,deadline)
-            check(native.get('popup') and move.kind=='open','not a popup transition')
-            rect=new.proof[move.value]['button']
-            l,t,r,b=rect
-            def region(f):
-                stride=f.width*3
-                return b''.join(f.rgb[i*stride+l*3:i*stride+r*3] for i in range(t,b))
-            check(region(fresh)==region(fresh2),'changed menu row')
-            fresh=fresh2
+            check(new.view==screen.view and new.options==screen.options and
+                  new.back==screen.back and proposal(new,move,app,path)==action,
+                  'changed navigation on refreshed screen')
+            confirm=stable(d,deadline)
+            if confirm==fresh:break
+            fresh=confirm
+        else:raise Stop('screen did not stabilize for review')
     # Recheck role, identity and geometry, including enabled/checkable flags.
     def contract(rows):
         return [(n['role'],n['rect'],n['parent'],n['click'],n['check'],n['enabled'],n['id'],

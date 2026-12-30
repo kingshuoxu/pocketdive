@@ -125,6 +125,12 @@ def read(frame,native,app,target,title_goal=False):
     found={}
     target=key(target)
     can_scroll=False
+    popup=bool(native.get('popup'))
+    if popup:
+        check(app=='clock' and re.fullmatch(r'[0-9]+',native.get('owner','')) and
+              sorted(key(r['text']) for r in rows if r['text'])==['about','settings'] and
+              sum(r['role']=='android.widget.ListView' for r in rows)==1 and
+              not any(r['check'] or not r['enabled'] for r in rows),'untrusted popup contents')
     if app=='clock' and any(r['desc']=='More options' for r in rows):
         options['more options']=overflow(frame,rows)
         evidence['more options']={'raw':'three vertical dots'}
@@ -148,7 +154,18 @@ def read(frame,native,app,target,title_goal=False):
         if app!='ios' and not role.endswith('TextView'):continue
         parents=[j for j in paths[i] if rows[j]['click']]
         button=parents[0] if parents else None
-        heading=(nav if app=='ios' else t<.14*h and button is None and r['id']!='android:id/title')
+        # ListView dispatches through its item listener. Popup rows are not
+        # necessarily marked clickable. Validate both the owned list item
+        # and the pinned application's title/content resources, not the title
+        # position alone. A popup cannot establish a page heading.
+        if popup:
+            check(r['id']=='org.fossify.clock:id/title' and
+                  any(n['id']=='org.fossify.clock:id/content' for n in ancestors),'unexpected popup row')
+            children=[j for j in paths[i] if rows[j]['parent']>=0 and
+                      rows[rows[j]['parent']]['role']=='android.widget.ListView']
+            check(len(children)==1,'missing list item')
+            button=children[0]
+        heading=not popup and (nav if app=='ios' else t<.14*h and button is None and r['id']!='android:id/title')
         if s==target and ((title_goal and heading) or (not title_goal and not nav)):
             sample=recognize(frame,r['rect'],s)
             if sample:
@@ -159,7 +176,7 @@ def read(frame,native,app,target,title_goal=False):
         if button in unsafe or not container['enabled'] or any(n['check']for n in ancestors):continue
         if app=='ios' and container['role'] not in ('Cell','Button'):continue
         left,top,rv,bt=container['rect']
-        if not (t>=.075*h and b<=h-.007*h and left<=l<right<=rv and top<=t<b<=bt and bt-top<.26*h):continue
+        if not (t>=(.035 if popup else .075)*h and b<=h-.007*h and left<=l<right<=rv and top<=t<b<=bt and bt-top<.26*h):continue
         found.setdefault(s,[]).append((r,button))
     for s,values in found.items():
         check(len(values)==1,'ambiguous navigation label')
@@ -168,5 +185,6 @@ def read(frame,native,app,target,title_goal=False):
         if not sample:continue
         options[s]=action_for(r['rect'],w,h)
         evidence[s]=dict(**sample,button=rows[button]['rect'])
+        if popup:evidence[s]['source']='owned_list_item'
     return Screen(View(tuple(options),can_scroll and app!='clock',bool(back) or app!='ios',view_hash(rows)),
                   options,evidence,back,goal,frame,native)
