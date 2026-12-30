@@ -35,7 +35,7 @@ public final class MenuWitness extends Instrumentation {
         row.put("text",text(n.getText())).put("desc",text(n.getContentDescription()))
            .put("role",text(n.getClassName())).put("id",text(n.getViewIdResourceName()))
            .put("rect",new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom))
-           .put("parent",parent).put("click",n.isClickable()).put("enabled",n.isEnabled())
+           .put("focused",n.isFocused()).put("editable",n.isEditable()).put("parent",parent).put("click",n.isClickable()).put("enabled",n.isEnabled())
            .put("check",n.isCheckable()).put("scroll",n.isScrollable()).put("checked",n.isChecked());
         int index=nodes.length();
         nodes.put(row);
@@ -56,7 +56,7 @@ public final class MenuWitness extends Instrumentation {
                 if(root==null)SystemClock.sleep(100);
             }
             pkg=text(root.getPackageName());
-            if(!pkg.equals("com.android.settings")&&!pkg.equals("org.fossify.clock"))
+            if(!pkg.equals("com.android.settings")&&!pkg.equals("com.android.settings.intelligence")&&!pkg.equals("org.fossify.clock"))
                 throw new IllegalStateException("wrong app");
             visit(root,-1,0);
             b.putString("snapshot",new JSONObject().put("package",pkg).put("nodes",nodes).toString());

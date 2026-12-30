@@ -31,5 +31,9 @@ if [[ "$PD_EXPLORE_PROBE" == 1 ]]; then
   python3 -B -u -m evals.explore.calibrate
 else
   source evals/explore/planner.sh
-  python3 -B -u -m evals.explore.run android
+  if [[ "$PD_SEARCH_TEST" == 1 ]]; then
+    python3 -B -u -m evals.explore.challenge
+  else
+    python3 -B -u -m evals.explore.run android
+  fi
 fi

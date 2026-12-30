@@ -73,3 +73,33 @@ class ExploreTest(unittest.TestCase):
         self.assertNotEqual(m.value,'erase data')
         with self.assertRaises(Stop):
             self.p.record((),self.a,Move('open','erase data','test'),self.c)
+
+class SearchGuardTest(unittest.TestCase):
+    def test_query_scope(self):
+        from evals.explore.challenge import query_for
+        self.assertEqual('font',query_for('Font size'))
+        for other in ('Font size;','Font size\n','Font size EXTRA','wireless',''):
+            with self.assertRaises(Stop):query_for(other)
+
+    def test_field_scope(self):
+        from evals.explore.challenge import field,INDEX
+        n=dict(role='android.widget.EditText',focused=True,enabled=True,rect=[48,30,300,70],
+               id=INDEX+':id/search_src_text',text='Search settings',check=False)
+        self.assertEqual(n['rect'],field([n],INDEX))
+        for invalid in [[],[n,n],[dict(n,focused=False)],[dict(n,id='unrelated:id/search')],
+                        [dict(n,enabled=False)],[dict(n,text='something entered')],[dict(n,check=True)]]:
+            with self.assertRaises(Stop):field(invalid,INDEX)
+
+    def test_popup_owner_scope(self):
+        from evals.explore.droid import Droid
+        from evals.explore.screen import BUNDLE
+        d=Droid('emulator-5554',BUNDLE['clock'])
+        d.uid='10001'
+        focus='Window #3 Window{aaa u0 PopupWindow:c12}:\n  mOwnerUid=10001 mShowToOwnerOnly=true package=org.fossify.clock appop=NONE\n  mCurrentFocus=Window{aaa u0 PopupWindow:c12}'
+        state='mResumedActivity: ActivityRecord{ab u0 org.fossify.clock/.activities.MainActivity t7}'
+        with patch.object(d,'shell',side_effect=[focus,state]):
+            self.assertTrue(d.assert_foreground())
+        for a,b in [(focus.replace('10001','10002'),state),(focus.replace('clock','unknown'),state),
+                    (focus,state.replace('clock','unknown'))]:
+            with patch.object(d,'shell',side_effect=[a,b]),self.assertRaises(Stop):
+                d.assert_foreground()
