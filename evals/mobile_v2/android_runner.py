@@ -49,7 +49,7 @@ def receipt(log, trial, summary):
                 first_pid=first["pid"], reopened_pid=last["pid"], shown=shown)
 
 
-def exercise(serial, case, app, trial):
+def exercise(serial, case, app, trial, *, driver=run_trial):
     def adb(*args):
         return subprocess.check_output(["adb", "-s", serial, *args], timeout=60, text=True,
                                        encoding="utf-8")
@@ -70,7 +70,7 @@ def exercise(serial, case, app, trial):
     fault = case["kind"] if case["kind"] in ("recover", "corrupt", "dropped") else "none"
     encoded = base64.b64encode(json.dumps(app, ensure_ascii=False).encode()).decode()
     launch("start", "--es", "fault", fault, "--es", "app", encoded)
-    return run_trial(case, app, trial, ["--serial", serial, "--package", PACKAGE], reopen)
+    return driver(case, app, trial, ["--serial", serial, "--package", PACKAGE], reopen)
 
 
 def main():

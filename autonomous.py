@@ -25,6 +25,7 @@ from persistence import confirm, pipe_reader, ready_pipe
 from locator import label_key, ocr_labels
 from mjpeg import jpeg_parts
 from model_actions import ActionPlan
+from selective import SelectivePlan
 from pocket_dive import (Android, IOSTestDevice, Latest, NoRedirect,
     AmbiguousVisualTarget, GestureDeliveryUnknown, InputFrameChanged, NativeOCRObservation, codec_agrees, decoder, endpoint,
     frame_from, norm, ocr, check_lossless_target, stop_child, remote_chat_endpoint, take_model_key)
@@ -235,20 +236,34 @@ class LocalPlanner:
     """Local, fixed DeepSeek or user-selected HTTPS Chat Completions planner."""
     def __init__(self, url, model, vision_model=None, provider="local", max_calls=35,
                  allow_remote_vision=False, json_mode="json-object", key_env=None, require_model_plan=False,
-                 goal_profile=None, model_actions=False, dependency_board=False):
-        if dependency_board and not model_actions:
+                 goal_profile=None, model_actions=False, dependency_board=False,
+                 selection_policy=None, approved_goal=None):
+        self.selection_policy = selection_policy
+        # Keep "0" out of the valid positive IDs. A decline must be as
+        # easy to encode as a selection, without an empty-string shortcut.
+        self.decline_id = "0" if selection_policy else ""
+        self.approved_goal = approved_goal
+        if selection_policy is not None:
+            if (selection_policy not in ("rules","hybrid","advisory","intent") or provider!="local" or vision_model
+                    or require_model_plan or model_actions or json_mode!="json-object" or goal_profile
+                    or (selection_policy!="rules" and not model)):
+                raise SafeStop("selective mode requires local text and an exclusive policy")
+        elif approved_goal is not None:
+            raise SafeStop("approval requires selective mode")
+        if dependency_board and not (model_actions or selection_policy):
             raise SafeStop("dependency boards require local model actions")
         self.dependency_board = dependency_board
         if model_actions and (provider != "local" or vision_model or json_mode != "json-object"):
             raise SafeStop("model actions require a local text planner with structured output")
-        self.actions = ActionPlan(SafeStop) if model_actions else None
+        self.actions = (SelectivePlan(SafeStop,selection_policy) if selection_policy else
+                        ActionPlan(SafeStop) if model_actions else None)
         self.goal_profile=goal_profile
         self.terminal=None
         self.provider=provider
         self.require_model_plan=require_model_plan
         self.plan_source="model-validated" if require_model_plan else "explicit-compiler"
         if self.actions:
-            self.plan_source = "model-actions"
+            self.plan_source = "selective-"+selection_policy if selection_policy else "model-actions"
         self.model=model
         self.vision_model=vision_model
         self.max_calls=min(max_calls,12) if provider!="local" else max_calls
@@ -285,6 +300,8 @@ class LocalPlanner:
         self.completed=set()
 
     def _call(self,policy,state,frame=None,output=96,*,choices=None):
+        if self.selection_policy=="rules":
+            raise SafeStop("offline policy cannot call a model")
         if self.calls>=self.max_calls:
             raise SafeStop("planner call budget exhausted")
         timeout = 45
@@ -322,7 +339,7 @@ class LocalPlanner:
             # llama.cpp constrained decoding. The controller still validates
             # the response, even when a server ignores the schema.
             schema = {"type":"object", "required":["choice"], "additionalProperties":False,
-                      "properties":{"choice":{"type":"string","enum":[*choices, ""]}}}
+                      "properties":{"choice":{"type":"string","enum":[*choices, self.decline_id]}}}
             payload["response_format"] = {"type":"json_schema",
                 "json_schema":{"name":"menu_choice","strict":True,"schema":schema}}
         if self.json_mode=="prompt-only":
@@ -346,7 +363,14 @@ class LocalPlanner:
                 self.usage[k]=self.usage.get(k,0)+v
         return json.loads(parsed["choices"][0]["message"]["content"], object_pairs_hook=hook)
 
-    def prepare(self,goal):
+    def prepare(self,goal,*,deadline=None):
+        if self.selection_policy:
+            self.criteria,self.terminal,self.completed = {},None,set()
+            self.actions = SelectivePlan(SafeStop,self.selection_policy)
+            self.actions.deadline = deadline
+            self.criteria,self.terminal = self.actions.resolve(
+                self,goal,compile_operator_goal,self.approved_goal)
+            return
         # The deterministic compiler handles complete explicit assignments
         # without model latency. A model remains available for navigation;
         # it cannot silently redefine the independently compiled goal.
@@ -803,8 +827,14 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
     if read_persisted is not None and (not callable(read_persisted) or not authorize or
             not require_final_values or not isinstance(planner,(LocalPlanner,ContractPlanner))):
         raise SafeStop("persistence requires authorized strict field verification")
+    selective = isinstance(planner,LocalPlanner) and planner.selection_policy
+    if selective:
+        if not require_final_values or (authorize and not callable(read_persisted)):
+            raise SafeStop("selective execution requires independent readback")
+        planner.prepare(goal,deadline=end)
     if isinstance(planner,(LocalPlanner,ContractPlanner)):
-        criteria,declared=compile_operator_goal(goal,profile=getattr(planner,"goal_profile",None))
+        criteria,declared=((planner.criteria,planner.terminal) if selective else
+            compile_operator_goal(goal,profile=getattr(planner,"goal_profile",None)))
         if read_persisted is not None and not criteria:
             raise SafeStop("persistence requires explicit criteria")
         if done_label and declared is not None and declared!=label_key(done_label):
@@ -816,7 +846,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
             raise SafeStop("completion label overlaps a setting assignment")
     else:
         wanted=terminal_label(goal,done_label) if authorize else None
-    if hasattr(planner,"prepare"):
+    if not selective and hasattr(planner,"prepare"):
         planner.prepare(goal)
     actions = planner.actions if isinstance(planner, LocalPlanner) else None
     if actions:
@@ -921,7 +951,7 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         if terminal_pending and sum(c.text==wanted for c in items)!=1:
             raise SafeStop("terminal readback disappeared before final verification")
         if wanted and sum(c.text==wanted for c in items)==1:
-            if ((not require_final_values or getattr(planner, "dependency_board", False))
+            if ((selective or not require_final_values or getattr(planner, "dependency_board", False))
                     and hasattr(planner, "criteria") and set(planner.criteria) != planner.completed):
                 raise SafeStop("terminal visible but requested criteria remain unverified")
             try:
@@ -963,7 +993,11 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
                     "completion_evidence":"final-state-readback" if require_final_values else "transition-only",
                     "scrolls":scrolls,"persistence_verified":None}
             if actions:
-                result.update(model_steps=len(actions.steps),model_trace=actions.steps)
+                if selective:
+                    result.update(policy_trace=actions.steps,model_queries=actions.queries,
+                                  goal_source=actions.origin)
+                else:
+                    result.update(model_steps=len(actions.steps),model_trace=actions.steps)
             if read_persisted is not None:
                 device.assert_foreground()
                 return confirm(result,criteria,read_persisted,end)
@@ -1078,6 +1112,8 @@ def run_goal(device, source, planner, goal, lang, max_steps, seconds, done_label
         scroll_before_native=tuple(native_items) if kind=="scroll" else ()
         before=signature(items)
         edge=(before,kind,item.text,args.target_region if args else None)
+        if selective and kind=="tap":
+            edge=(*edge,actions.return_context(item))
         if edge in seen:
             raise SafeStop("repeated action on same verified state")
         seq = source.seq
@@ -1257,6 +1293,9 @@ def main():
                    help="require an independent nonce-bound, one-line JSON storage response on stdin")
     p.add_argument("--done-label")
     p.add_argument("--planner-model")
+    p.add_argument("--selection-policy",choices=["rules","hybrid","advisory","intent"],
+                   help="bounded local settings planner with independent readback")
+    p.add_argument("--approved-goal",help="independent explicit settings for a quoted request")
     p.add_argument("--model-actions",action="store_true",
                    help="require an independently checked local model choice for each tap")
     p.add_argument("--dependency-board",action="store_true",
@@ -1281,9 +1320,22 @@ def main():
     p.add_argument("--allow-scroll",action="store_true",help="bounded downward list search in disposable fixture; requires final-state readback")
     p.add_argument("--transition-only",action="store_true",help="legacy synthetic click-receipt benchmark; does not prove final values")
     args=p.parse_args()
-    if args.dependency_board and (not args.model_actions or args.transition_only
+    if args.approved_goal is not None and not args.selection_policy:
+        p.error("--approved-goal requires --selection-policy")
+    if args.selection_policy:
+        os.environ.pop("POCKETDIVE_MODEL_API_KEY",None)
+        os.environ.pop("POCKETDIVE_DEEPSEEK_KEY",None)
+    if args.selection_policy and (
+            args.model_actions or args.require_model_plan or args.goal_profile or args.goal_contract
+            or args.provider!="local" or args.json_mode!="json-object" or args.vision_model
+            or args.allow_remote_vision or args.api_key_env or args.allow_scroll or args.allow_text
+            or args.allow_foreground_recovery or args.allow_app_switch or args.transition_only
+            or (args.authorize_sandbox and not args.verify_persistence)
+            or (args.selection_policy!="rules" and not args.planner_model)):
+        p.error("selective policy requires local text, strict single-app taps and independent readback")
+    if args.dependency_board and (not (args.model_actions or args.selection_policy) or args.transition_only
                                   or (args.authorize_sandbox and not args.verify_persistence)):
-        p.error("dependency boards require --model-actions and independent readback on execution")
+        p.error("dependency boards require model actions or selective policy and independent readback")
     if args.model_actions and (not args.planner_model or args.provider != "local" or args.vision_model
             or args.goal_contract or args.allow_scroll or args.allow_app_switch or args.allow_text
             or args.allow_foreground_recovery or args.json_mode != "json-object"):
@@ -1359,11 +1411,12 @@ def main():
         os.environ.pop("POCKETDIVE_DEEPSEEK_KEY",None)
         planner=ContractPlanner(args.goal_contract)
     else:
-        if not args.planner_model:
+        if not args.planner_model and args.selection_policy!="rules":
             p.error("specify --planner-model or --goal-contract")
         planner=LocalPlanner(args.planner_url,args.planner_model,args.vision_model,args.provider,args.max_model_calls,
                              args.allow_remote_vision,args.json_mode,args.api_key_env,args.require_model_plan,args.goal_profile,
-                             model_actions=args.model_actions,dependency_board=args.dependency_board)
+                             model_actions=args.model_actions,dependency_board=args.dependency_board,
+                             selection_policy=args.selection_policy,approved_goal=args.approved_goal)
     device=Android(args.serial,args.package) if args.serial else IOSTestDevice(args.ios_appium,args.ios_session,args.package)
     require_test_device(device,args)
     device.assert_foreground()
@@ -1388,6 +1441,9 @@ def main():
             print(json.dumps({"ios_profile":device.timing_report()}),flush=True)
         action_report = ({"plan_source":planner.plan_source,"model_steps":len(planner.actions.steps),
                           "model_trace":planner.actions.steps} if args.model_actions else {})
+        if args.selection_policy:
+            action_report = dict(plan_source=planner.plan_source,policy_trace=planner.actions.steps,
+                                 model_queries=planner.actions.queries,goal_source=planner.actions.origin)
         print(json.dumps({**action_report,"completed":False,"reason":str(error),
                           "persistence_verified":False if args.verify_persistence else None,"model_calls":planner.calls,
                           "vision_calls":planner.vision_calls,"usage":planner.usage},ensure_ascii=False),flush=True)

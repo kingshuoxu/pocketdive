@@ -11,8 +11,14 @@ esac
 curl -fL --retry 2 --max-time 180 "https://github.com/ggml-org/llama.cpp/releases/download/b7048/$asset" -o "$dir/llama.zip"
 printf '%s  %s\n' "$sha" "$dir/llama.zip" | shasum -a 256 -c -
 unzip -oq "$dir/llama.zip" -d "$dir"
+if [[ "${PD_FIELD4_TEST:-}" == 1 ]]; then
+  curl -fL --retry 2 --max-time 420 'https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf' -o "$dir/model.gguf"
+  printf '%s  %s\n' 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597 "$dir/model.gguf" | shasum -a 256 -c -
+  echo "Verified Qwen3-4B-Instruct-2507 Q4_K_M" >&2
+else
 curl -fL --retry 2 --max-time 360 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/dd26da4/qwen2.5-1.5b-instruct-q4_k_m.gguf' -o "$dir/model.gguf"
 printf '%s  %s\n' 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e "$dir/model.gguf" | shasum -a 256 -c -
+fi
 server=$(find "$dir" -type f -name llama-server | head -1)
 test -x "$server"
 export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"

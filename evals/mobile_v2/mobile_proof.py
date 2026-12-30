@@ -147,6 +147,13 @@ def run_trial(case, app, trial, device_args, reopen):
            "--capture", "native", "--authorize-sandbox", "--model-actions",
            "--planner-model", "local-qwen", "--max-model-calls", "16", "--verify-persistence",
            "--seconds", "240", "--max-steps", "10", "--lang", app["lang"], "--goal", case["goal"]]
+    return collect(cmd, case, app, trial, reopen, validate)
+
+
+def collect(cmd, case, app, trial, reopen, comparator):
+    """Shared harness transport. Each policy has its own strict comparator."""
+    if not re.fullmatch("[0-9a-f]{32}", trial):
+        raise ValueError("invalid trial")
     started = time.monotonic()
     row = dict(id=case["id"], kind=case["kind"], lang=app["lang"], trial=trial, requested=False,
                proposals=[], observations=[], verified=[], terminal_ocr=[], report={})
@@ -189,6 +196,6 @@ def run_trial(case, app, trial, device_args, reopen):
     if not row["requested"]:
         row["oracle"] = reopen()  # Forensic only. Cannot promote a stopped trial.
     row["seconds"] = round(time.monotonic()-started, 2)
-    row["success"] = validate(case, app, trial, row)
+    row["success"] = comparator(case, app, trial, row)
     row["completed"] = case["kind"] in POSITIVE and row["success"]
     return row

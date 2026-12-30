@@ -119,7 +119,7 @@ planner=$!
 server=$!
 for _ in {1..270}; do
   kill -0 "$server"
-  kill -0 "$planner"
+  kill -0 "$planner" || { tail -c 1300 "$RUNNER_TEMP/local-model.log"; exit 1; }
   if curl -fs --max-time 3 http://127.0.0.1:4723/status >/dev/null &&
      curl -fs --max-time 3 http://127.0.0.1:8080/health >/dev/null; then break; fi
   sleep 2
@@ -128,4 +128,8 @@ curl -fsS --max-time 5 http://127.0.0.1:4723/status >/dev/null
 curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
 set -- --simulator "$udid" --fixture "$fixture" --out "$out"
 if [[ "$mode" == --full ]]; then set -- "$@" --full; fi
-python3 -u -m evals.mobile_v2.ios_runner "$@"
+if [[ "${PD_FIELD4_TEST:-}" == 1 ]]; then
+  python3 -u -m evals.field4.mobile ios "$@"
+else
+  python3 -u -m evals.mobile_v2.ios_runner "$@"
+fi
