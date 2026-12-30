@@ -8,7 +8,7 @@ env:
   PD_FIELD4_TEST: '1'
 jobs:
   ios:
-    if: "${{ !contains(github.event.head_commit.message, '[android-only]') }}"
+    if: "${{ !contains(github.event.head_commit.message, '[android-only]') && !contains(github.event.head_commit.message, '[ios-pixels]') }}"
     runs-on: macos-15-intel
     timeout-minutes: 70
     env:
@@ -60,6 +60,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   android:
+    if: "${{ !contains(github.event.head_commit.message, '[ios-pixels]') }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
