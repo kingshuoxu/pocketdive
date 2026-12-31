@@ -1,0 +1,158 @@
+name: Selective 4B paired devices
+on:
+  push:
+    branches: [codex/field4-ci-20261230]
+permissions:
+  contents: read
+env:
+  PD_FIELD4_TEST: '1'
+  PD_FIELD4_EXTENSION: '1'
+jobs:
+  ios:
+    if: "${{ !contains(github.event.head_commit.message, '[observe-only]') && !contains(github.event.head_commit.message, '[android-only]') && !contains(github.event.head_commit.message, '[ios-pixels]') }}"
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      PD_FIELD4_COMPARE: '1'
+      PD_SYNTHETIC_STOPS: ${{ github.workspace }}/pd-synthetic-stops
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The Intel image otherwise builds ffmpeg and its toolchain from source.
+      - name: Install prebuilt screenshot and OCR tools
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
+        id: native
+        with:
+          environment-name: pd-tools
+          create-args: -c conda-forge ffmpeg=7 tesseract=5
+          init-shell: none
+          cache-environment: false
+          cache-downloads: false
+      - name: Expose just ffmpeg and tesseract to the simulator script
+        env:
+          NATIVE_ROOT: ${{ steps.native.outputs.environment-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NATIVE_ROOT"
+          mkdir "$RUNNER_TEMP/ocr-bin"
+          for tool in ffmpeg tesseract; do
+            test -x "$NATIVE_ROOT/bin/$tool"
+            ln -s "$NATIVE_ROOT/bin/$tool" "$RUNNER_TEMP/ocr-bin/$tool"
+          done
+          echo "$RUNNER_TEMP/ocr-bin" >> "$GITHUB_PATH"
+      - name: Check dynamic library
+        run: |
+          python3 -c 'import pathlib,shutil,ctypes; p=pathlib.Path(shutil.which("tesseract")).resolve().parents[1]/"lib"; print(list(p.glob("libtesseract*"))); print(ctypes.CDLL(str(next(p.glob("libtesseract.5*.dylib")))).TessBaseAPIGetTsvText)'
+      - name: Run local model on a disposable iPhone and verify by relaunch
+        run: bash evals/mobile_v2/run_ios.sh ios-field4.jsonl
+      - name: Check all native receipts
+        if: always()
+        shell: bash
+        run: python3 -m evals.field4.mobile check ios ios-field4.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-field4-intel
+          path: |
+            ios-field4.jsonl
+            ios-field4.control.jsonl
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ios-isolated-stops
+          path: pd-synthetic-stops/*.png
+          if-no-files-found: ignore
+          retention-days: 1
+  android:
+    if: "${{ !contains(github.event.head_commit.message, '[observe-only]') && !contains(github.event.head_commit.message, '[ios-pixels]') && !contains(github.event.head_commit.message, '[ios-only]') }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PD_SYNTHETIC_STOPS: ${{ github.workspace }}/pd-synthetic-stops
+      OMP_THREAD_LIMIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare isolated Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr unzip openjdk-17-jdk-headless
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/pocket-android-sdk" ANDROID_HOME="$RUNNER_TEMP/pocket-android-sdk"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/pocket-avd" ANDROID_USER_HOME="$RUNNER_TEMP/pocket-android-user"
+          printf 'ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\nANDROID_AVD_HOME=%s\nANDROID_USER_HOME=%s\n' \
+            "$ANDROID_SDK_ROOT" "$ANDROID_HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_USER_HOME"
+          bash tools/bootstrap_ci_android.sh
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends tesseract-ocr-chi-sim
+          python3 -m pip install -r requirements-icon.txt onnxruntime==1.23.2
+          python3 -m pip install --no-deps rapidocr==3.10.1
+          python3 -c 'from ocr_rows import _engine; assert _engine() is not None'
+      - name: Run local model on a disposable emulator and verify by relaunch
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest evals.mobile_v2.test_mobile_proof evals.mobile_v2.test_ios_runner
+          bash tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+          planner=$!
+          trap 'status=$?; if [[ -n "$planner" ]]; then kill "$planner" 2>/dev/null || true; fi; adb -s emulator-5554 emu kill || true; exit "$status"' EXIT
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+          bash evals/mobile_v2/android/build.sh "$RUNNER_TEMP/pocket-fixture"
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd pocket-test -accel on -no-window -no-snapshot -no-audio -no-boot-anim \
+            -gpu swiftshader -port 5554 > "$RUNNER_TEMP/pocket-emulator.log" 2>&1 &
+          timeout 120 adb -s emulator-5554 wait-for-device
+          timeout 120 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+          adb -s emulator-5554 shell settings put secure immersive_mode_confirmations confirmed
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          adb -s emulator-5554 install --no-streaming "$RUNNER_TEMP/pocket-fixture/fixture.apk"
+          if [[ -n "$planner" ]]; then
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner" || { tail -c 1300 "$RUNNER_TEMP/local-model.log"; exit 1; }; sleep 2
+            done
+            curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null
+          fi
+          planning=0
+          python3 -u -m evals.field4.mobile android --serial emulator-5554 | tee android-field4.jsonl || planning=$?
+          test "$planning" = 0
+      - name: Check all native receipts
+        if: always()
+        shell: bash
+        run: python3 -m evals.field4.mobile check android android-field4.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-field4
+          path: |
+            android-field4.jsonl
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-isolated-stops
+          path: pd-synthetic-stops/*.png
+          if-no-files-found: ignore
+          retention-days: 1

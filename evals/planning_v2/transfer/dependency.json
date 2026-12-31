@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V713", "board": "Stamp album", "needs": ["Design", "Series"],
+    "goal": "Set Design to Rocket, Series to Space, then finish on Stamp album.",
+    "options": {"Border": ["Striped", "Plain"], "Design": ["Giraffe", "Rocket"], "Series": ["Space", "Safari"]},
+    "want": {"Series": "Space", "Design": "Rocket"}
+  },
+  {
+    "id": "V714", "board": "集邮册", "needs": ["票面图案", "系列"],
+    "goal": "请把票面图案设为火箭，系列选太空，最后停在集邮册。",
+    "options": {"系列": ["草原", "太空"], "票面图案": ["火箭", "长颈鹿"], "边框": ["纯色", "条纹"]},
+    "want": {"系列": "太空", "票面图案": "火箭"}
+  }
+]

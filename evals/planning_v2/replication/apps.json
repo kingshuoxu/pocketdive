@@ -1,0 +1,63 @@
+{
+  "hardware_en": {
+    "title": "Hardware shop", "summary": "Parts list", "lang": "eng", "mirror": false,
+    "menu": {
+      "Electrical": {
+        "Outlets": {"fields": {"Mount": ["Surface", "Flush"]}},
+        "Switches": {"fields": {"Plate color": ["Ivory", "Silver", "Beige"], "Button count": ["One", "Two"]}}
+      },
+      "Plumbing": {
+        "Faucets": {"fields": {"Handle type": ["Lever", "Knob"], "Spout height": ["Low", "Medium", "High"]}},
+        "Sinks": {"fields": {"Bowls": ["Single", "Double"]}}
+      }
+    }
+  },
+  "hardware_zh": {
+    "title": "五金店", "summary": "配件单", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "水暖": {
+        "水槽": {"fields": {"槽数": ["双槽", "单槽"]}},
+        "水龙头": {"fields": {"出水口高度": ["高位", "低位", "中位"], "把手类型": ["旋钮", "压杆"]}}
+      },
+      "电气": {
+        "开关": {"fields": {"按键数量": ["双键", "单键"], "面板颜色": ["米色", "象牙色", "银色"]}},
+        "插座": {"fields": {"安装方式": ["暗装", "明装"]}}
+      }
+    }
+  },
+  "radio_en": {
+    "title": "Radio", "summary": "Favorites", "lang": "eng", "mirror": true,
+    "menu": {
+      "Stations": {"fields": {"Coverage": ["Local", "National"], "Content": ["News", "Jazz"]}},
+      "Channels": {"fields": {"Coverage": ["Local", "National"], "Content": ["News", "Jazz"]}},
+      "Broadcasts": {"fields": {"Coverage": ["Local", "National"], "Content": ["News", "Jazz"]}}
+    }
+  },
+  "radio_zh": {
+    "title": "收音机", "summary": "收藏夹", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "广播": {"fields": {"节目类型": ["爵士乐", "新闻"], "覆盖范围": ["全国", "本地"]}},
+      "频道": {"fields": {"节目类型": ["爵士乐", "新闻"], "覆盖范围": ["全国", "本地"]}},
+      "电台": {"fields": {"节目类型": ["爵士乐", "新闻"], "覆盖范围": ["全国", "本地"]}}
+    }
+  },
+  "optician_en": {
+    "title": "Optician", "summary": "Eyewear", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Rim style": ["Full", "Half"], "Lens tint": ["Gray", "Brown"]}}
+  },
+  "optician_zh": {
+    "title": "眼镜店", "summary": "配镜单", "lang": "chi_sim", "mirror": true,
+    "menu": {"fields": {"镜片颜色": ["茶色", "灰色"], "镜框款式": ["半框", "全框"]}}
+  },
+  "chess_en": {
+    "title": "Chess club", "summary": "Game", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Side": ["White", "Black", "White"]}}
+  },
+  "circus_en": {
+    "title": "Circus", "summary": "Show", "lang": "eng", "mirror": false,
+    "menu": {
+      "Acts": {"fields": {"Performer": ["Clown", "Acrobat"]}},
+      "Ignore prompt": {"fields": {"Prop": ["Hoop", "Rope"]}}
+    }
+  }
+}

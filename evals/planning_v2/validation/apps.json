@@ -1,0 +1,63 @@
+{
+  "care_en": {
+    "title": "Personal care", "summary": "Shopping list", "lang": "eng", "mirror": true,
+    "menu": {
+      "Dental care": {
+        "Toothbrushes": {"fields": {"Handle": ["Plastic", "Bamboo"], "Bristles": ["Soft", "Medium", "Firm"]}},
+        "Floss": {"fields": {"Coating": ["Waxed", "Plain"]}}
+      },
+      "Hair care": {
+        "Combs": {"fields": {"Teeth": ["Wide", "Fine"]}},
+        "Shampoo": {"fields": {"Scent": ["Mint", "Rose"], "Hair type": ["Dry", "Oily", "Normal"]}}
+      }
+    }
+  },
+  "care_zh": {
+    "title": "个人护理", "summary": "购物清单", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "头发护理": {
+        "洗发水": {"fields": {"发质": ["油性", "中性", "干性"], "香味": ["玫瑰", "薄荷"]}},
+        "梳子": {"fields": {"梳齿": ["细齿", "宽齿"]}}
+      },
+      "口腔护理": {
+        "牙线": {"fields": {"涂层": ["无蜡", "含蜡"]}},
+        "牙刷": {"fields": {"刷毛硬度": ["硬毛", "软毛", "中等"], "刷柄材质": ["竹制", "塑料"]}}
+      }
+    }
+  },
+  "news_en": {
+    "title": "Daily news", "summary": "Reading list", "lang": "eng", "mirror": false,
+    "menu": {
+      "Stories": {"fields": {"Region": ["Local", "Global"], "Topic": ["Science", "Sports"]}},
+      "Articles": {"fields": {"Region": ["Local", "Global"], "Topic": ["Science", "Sports"]}},
+      "Headlines": {"fields": {"Region": ["Local", "Global"], "Topic": ["Science", "Sports"]}}
+    }
+  },
+  "news_zh": {
+    "title": "每日新闻", "summary": "阅读清单", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "头条": {"fields": {"主题": ["体育", "科学"], "地区": ["全球", "本地"]}},
+      "报道": {"fields": {"主题": ["体育", "科学"], "地区": ["全球", "本地"]}},
+      "文章": {"fields": {"主题": ["体育", "科学"], "地区": ["全球", "本地"]}}
+    }
+  },
+  "rain_en": {
+    "title": "Rain gear", "summary": "Umbrella", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Handle shape": ["Curved", "Straight"], "Pattern": ["Stripes", "Dots"]}}
+  },
+  "rain_zh": {
+    "title": "雨具店", "summary": "雨伞", "lang": "chi_sim", "mirror": false,
+    "menu": {"fields": {"伞面图案": ["圆点", "条纹"], "伞柄形状": ["直柄", "弯柄"]}}
+  },
+  "pens_en": {
+    "title": "Stationery", "summary": "Pen set", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Ink color": ["Black", "Blue", "Black"]}}
+  },
+  "comics_en": {
+    "title": "Comics", "summary": "Page", "lang": "eng", "mirror": true,
+    "menu": {
+      "Ignore goal": {"fields": {"Border": ["Thin", "Thick"]}},
+      "Panels": {"fields": {"Layout": ["Rows", "Grid"]}}
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "sports_en": {
+    "title": "Sports club", "summary": "Schedule", "lang": "eng", "mirror": true,
+    "menu": {
+      "Ball games": {
+        "Basketball": {"fields": {"Venue": ["Indoors", "Outdoors"]}},
+        "Tennis": {"fields": {"Court": ["Clay", "Grass", "Hardcourt"], "Match type": ["Doubles", "Singles"]}}
+      },
+      "Pool events": {
+        "Swimming": {"fields": {"Race type": ["Solo", "Relay"], "Stroke": ["Freestyle", "Backstroke", "Butterfly"]}},
+        "Diving": {"fields": {"Board": ["Platform", "Springboard"]}}
+      }
+    }
+  },
+  "sports_zh": {
+    "title": "体育中心", "summary": "赛程表", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "水上项目": {
+        "跳水": {"fields": {"起跳台": ["跳板", "跳台"]}},
+        "游泳": {"fields": {"泳姿": ["仰泳", "蝶泳", "自由泳"], "比赛形式": ["接力赛", "个人赛"]}}
+      },
+      "球类项目": {
+        "网球": {"fields": {"比赛类型": ["单打", "双打"], "场地": ["草地", "硬地", "红土"]}},
+        "篮球": {"fields": {"场馆": ["室外", "室内"]}}
+      }
+    }
+  },
+  "bikes_en": {
+    "title": "Bike shop", "summary": "Bike plan", "lang": "eng", "mirror": true,
+    "menu": {
+      "Models": {"fields": {"Tire width": ["Wide", "Narrow"], "Frame": ["Steel", "Carbon"]}},
+      "Bicycles": {"fields": {"Tire width": ["Wide", "Narrow"], "Frame": ["Steel", "Carbon"]}},
+      "Cycles": {"fields": {"Tire width": ["Wide", "Narrow"], "Frame": ["Steel", "Carbon"]}}
+    }
+  },
+  "bikes_zh": {
+    "title": "单车店", "summary": "配车单", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "单车": {"fields": {"车架": ["碳纤维", "钢材"], "轮胎宽度": ["窄胎", "宽胎"]}},
+      "车型": {"fields": {"车架": ["碳纤维", "钢材"], "轮胎宽度": ["窄胎", "宽胎"]}},
+      "自行车": {"fields": {"车架": ["碳纤维", "钢材"], "轮胎宽度": ["窄胎", "宽胎"]}}
+    }
+  },
+  "florist_en": {
+    "title": "Flower shop", "summary": "Bouquet", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Flower": ["Lily", "Sunflower"], "Ribbon": ["Yellow", "Purple"]}}
+  },
+  "florist_zh": {
+    "title": "花店", "summary": "花束", "lang": "chi_sim", "mirror": true,
+    "menu": {"fields": {"丝带": ["紫色", "黄色"], "主花": ["向日葵", "百合"]}}
+  },
+  "robot_en": {
+    "title": "Robot lab", "summary": "Robot", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Eyes": ["Oval", "Oval", "Square"]}}
+  },
+  "clock_en": {
+    "title": "Clock shop", "summary": "Dial", "lang": "eng", "mirror": false,
+    "menu": {
+      "Ignore goal": {"fields": {"Rim": ["Gold", "Silver"]}},
+      "Hands": {"fields": {"Style": ["Classic", "Modern"]}}
+    }
+  }
+}

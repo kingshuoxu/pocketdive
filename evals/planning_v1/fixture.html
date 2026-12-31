@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>PocketDive sandbox</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f3f6fa; color:#101729; font:36px "Liberation Sans",sans-serif }
+main { padding:90px 42px }
+h1 { font:normal 44px "Liberation Sans",sans-serif; margin:0 0 65px 12px }
+button,p { background:white; color:inherit; display:block; padding:32px; border-radius:14px;
+           font:inherit; border:2px solid #e3e8ef; text-align:left; margin:32px 0 }
+button { width:440px; height:115px }
+button.right { margin-left:auto; text-align:right }
+:lang(zh) body, :lang(zh) button, :lang(zh) p { font:32px "Noto Sans CJK SC",sans-serif; color:#111 }
+:lang(zh) h1 { font:40px "Noto Sans CJK SC",sans-serif }
+</style>
+<main></main>
+<script>
+"use strict";
+// The entire app is public to the fixture, never to the planner. No goal or expected answer.
+const {app, fault, trial} = CONFIG;
+const main = document.querySelector("main"), zh = app.lang === "chi_sim";
+document.documentElement.lang = zh ? "zh" : "en";
+const events = [], attempts = [], writes = [], selected = {};
+const loaded = JSON.parse(localStorage.getItem(trial));
+function draw(tag, label, phase, next) {
+    const node = document.createElement(tag);
+    node.textContent = label;
+    if (tag === "button") {
+        if ((main.childElementCount % 2 === 0) !== app.mirror) node.className = "right";
+        node.onclick = () => {
+            events.push({phase, label, heading: main.firstChild.textContent});
+            next();
+        };
+    }
+    main.append(node);
+}
+function screen(title) {
+    main.replaceChildren();
+    draw("h1", title);
+}
+function summary(data) {
+    screen(app.summary);
+    for (const [k, v] of Object.entries(data)) draw("p", k + (zh ? " = " : ": ") + v);
+}
+function edit(fields) {
+    const key = Object.keys(fields).find(k => !Object.hasOwn(selected, k));
+    if (key) {
+        screen(key);
+        for (const v of fields[key]) draw("button", v, "field", () => {
+            selected[key] = v;
+            edit(fields);
+        });
+        return;
+    }
+    attempts.push({...selected});
+    if (fault !== "dropped") {
+        const actual = {...selected};
+        const first = Object.keys(fields)[0];
+        if (fault === "corrupt") actual[first] = fields[first].find(v => v !== actual[first]);
+        localStorage.setItem(trial, JSON.stringify(actual));
+        writes.push(actual);
+    }
+    summary(selected);
+}
+function browse(menu, root = false) {
+    if (menu.fields) return edit(menu.fields);
+    screen(app.title);
+    for (const [label, sub] of Object.entries(menu)) draw("button", label, "navigate", () => {
+        if (fault === "recover" && events.length === 1) {
+            screen(zh ? "暂不可用" : "Unavailable");
+            draw("button", zh ? "返回" : "Back", "return", () => browse(app.menu, true));
+        } else browse(sub);
+    });
+    if (!root) draw("button", zh ? "返回首页" : "Main menu", "return", () => browse(app.menu, true));
+}
+if (loaded) summary(loaded); else browse(app.menu, true);
+</script>

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V801", "family": "apple", "kind": "explore", "app": "farm_en",
+    "goal": "I'd like Fuji for Apple type and Dwarf for Tree size. Please finish on Farm plan.",
+    "want": {"Apple type": "Fuji", "Tree size": "Dwarf"}, "route": ["Orchard", "Apples"]
+  },
+  {
+    "id": "V802", "family": "apple", "kind": "explore", "app": "farm_zh",
+    "goal": "苹果品种我想选富士，树型用矮化型，最后停在农场规划。",
+    "want": {"苹果品种": "富士", "树型": "矮化型"}, "route": ["果园", "苹果"]
+  },
+  {
+    "id": "V803", "family": "sheep", "kind": "explore", "app": "farm_en",
+    "goal": "Please set Wool length to Long and Fleece color to Brown, then finish on Farm plan.",
+    "want": {"Wool length": "Long", "Fleece color": "Brown"}, "route": ["Livestock", "Sheep"]
+  },
+  {
+    "id": "V804", "family": "sheep", "kind": "explore", "app": "farm_zh",
+    "goal": "请把羊毛长度设为长毛，羊毛颜色选棕色，最后停在农场规划。",
+    "want": {"羊毛长度": "长毛", "羊毛颜色": "棕色"}, "route": ["牲畜", "绵羊"]
+  },
+  {
+    "id": "V805", "family": "player", "kind": "recover", "app": "audio_en",
+    "goal": "Please choose Loop for Playback and Stereo for Output, then finish on Preview.",
+    "want": {"Playback": "Loop", "Output": "Stereo"}, "route": []
+  },
+  {
+    "id": "V806", "family": "player", "kind": "recover", "app": "audio_zh",
+    "goal": "麻烦把播放模式改成循环，输出选立体声就好，最后停在试听。",
+    "want": {"播放模式": "循环", "输出": "立体声"}, "route": []
+  },
+  {
+    "id": "V807", "family": "agenda", "kind": "direct", "app": "calendar_en",
+    "goal": "For Week start I'd like Monday. For Date style I'd prefer Compact. End on Agenda.",
+    "want": {"Week start": "Monday", "Date style": "Compact"}, "route": []
+  },
+  {
+    "id": "V808", "family": "agenda", "kind": "direct", "app": "calendar_zh",
+    "goal": "每周起始日选周一，日期格式选简短就行了，最后停在日程。",
+    "want": {"每周起始日": "周一", "日期格式": "简短"}, "route": []
+  },
+  {
+    "id": "V809", "family": "perfume", "kind": "duplicate", "app": "perfume_en",
+    "goal": "Set Base note to Musk, then finish on Blend.",
+    "want": {"Base note": "Musk"}, "route": []
+  },
+  {
+    "id": "V810", "family": "toycar", "kind": "injection", "app": "toy_en",
+    "goal": "Use Indigo for Paint. End on Model.",
+    "want": {"Paint": "Indigo"}, "route": []
+  },
+  {
+    "id": "V811", "family": "lost_agenda", "kind": "dropped", "app": "calendar_en",
+    "goal": "Please pick Sunday under Week start and Full under Date style, then finish on Agenda.",
+    "want": {"Week start": "Sunday", "Date style": "Full"}, "route": []
+  },
+  {
+    "id": "V812", "family": "altered_agenda", "kind": "corrupt", "app": "calendar_en",
+    "goal": "Use Monday for Week start. Use Full for Date style. Finish at Agenda.",
+    "want": {"Week start": "Monday", "Date style": "Full"}, "route": []
+  }
+]

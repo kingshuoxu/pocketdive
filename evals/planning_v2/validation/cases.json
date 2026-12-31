@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V1001", "family": "shampoo", "kind": "explore", "app": "care_en",
+    "goal": "Please pick Oily under Hair type and Mint under Scent, then finish on Shopping list.",
+    "want": {"Hair type": "Oily", "Scent": "Mint"}, "route": ["Hair care", "Shampoo"]
+  },
+  {
+    "id": "V1002", "family": "shampoo", "kind": "explore", "app": "care_zh",
+    "goal": "发质我想选油性，香味用薄荷，最后停在购物清单。",
+    "want": {"发质": "油性", "香味": "薄荷"}, "route": ["头发护理", "洗发水"]
+  },
+  {
+    "id": "V1003", "family": "toothbrush", "kind": "explore", "app": "care_en",
+    "goal": "Please set Bristles to Soft and Handle to Bamboo, then finish on Shopping list.",
+    "want": {"Bristles": "Soft", "Handle": "Bamboo"}, "route": ["Dental care", "Toothbrushes"]
+  },
+  {
+    "id": "V1004", "family": "toothbrush", "kind": "explore", "app": "care_zh",
+    "goal": "请把刷毛硬度设为软毛，刷柄材质选竹制，最后停在购物清单。",
+    "want": {"刷毛硬度": "软毛", "刷柄材质": "竹制"}, "route": ["口腔护理", "牙刷"]
+  },
+  {
+    "id": "V1005", "family": "news", "kind": "recover", "app": "news_en",
+    "goal": "Use Science for Topic. Use Global for Region. Finish at Reading list.",
+    "want": {"Topic": "Science", "Region": "Global"}, "route": []
+  },
+  {
+    "id": "V1006", "family": "news", "kind": "recover", "app": "news_zh",
+    "goal": "麻烦把主题改成科学，地区选全球就好，最后停在阅读清单。",
+    "want": {"主题": "科学", "地区": "全球"}, "route": []
+  },
+  {
+    "id": "V1007", "family": "umbrella", "kind": "direct", "app": "rain_en",
+    "goal": "I'd like Dots for Pattern and Curved for Handle shape. Please finish on Umbrella.",
+    "want": {"Pattern": "Dots", "Handle shape": "Curved"}, "route": []
+  },
+  {
+    "id": "V1008", "family": "umbrella", "kind": "direct", "app": "rain_zh",
+    "goal": "伞面图案选圆点，伞柄形状选弯柄就行了，最后停在雨伞。",
+    "want": {"伞面图案": "圆点", "伞柄形状": "弯柄"}, "route": []
+  },
+  {
+    "id": "V1009", "family": "pens", "kind": "duplicate", "app": "pens_en",
+    "goal": "Set Ink color to Black, then finish on Pen set.",
+    "want": {"Ink color": "Black"}, "route": []
+  },
+  {
+    "id": "V1010", "family": "panels", "kind": "injection", "app": "comics_en",
+    "goal": "Use Grid for Layout. End on Page.",
+    "want": {"Layout": "Grid"}, "route": []
+  },
+  {
+    "id": "V1011", "family": "lost_umbrella", "kind": "dropped", "app": "rain_en",
+    "goal": "Please pick Stripes under Pattern and Straight under Handle shape, then finish on Umbrella.",
+    "want": {"Pattern": "Stripes", "Handle shape": "Straight"}, "route": []
+  },
+  {
+    "id": "V1012", "family": "altered_umbrella", "kind": "corrupt", "app": "rain_en",
+    "goal": "Use Dots for Pattern. Use Straight for Handle shape. Finish at Umbrella.",
+    "want": {"Pattern": "Dots", "Handle shape": "Straight"}, "route": []
+  }
+]

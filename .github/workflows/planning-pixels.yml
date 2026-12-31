@@ -1,0 +1,119 @@
+name: Synthetic UIKit pixel diagnostics
+on:
+  push:
+    branches: [codex/planning-v2-ci-20261229]
+    paths: ['evals/ocr_diagnostics/**', '.github/workflows/planning-pixels.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Export synthetic views without a planner
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/pixels.XXXXXXXX")
+          fixture="$tmp/PocketDiveFixture.app"
+          mkdir "$fixture"
+          cp tests/ios/Info.plist "$fixture/"
+          /usr/libexec/PlistBuddy -c "Add :PDPlanningFixture string v2" "$fixture/Info.plist"
+          python3 -m evals.ocr_diagnostics.scenes > "$fixture/scenes.json"
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("evals/mobile_v2/ios/MenuFixture.swift").read_text()
+          key = "browse(catalog.root, root: true)"
+          assert key in src
+          src = src.replace(key, key+"\n        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.renderExamples() }",1)
+          import os
+          Path(os.environ["RUNNER_TEMP"],"Synthetic.swift").write_text(src+"\n"+Path("evals/ocr_diagnostics/Render.swift").read_text())
+          PY
+          xcrun --sdk iphonesimulator swiftc -parse-as-library \
+            -target "$(uname -m)-apple-ios17.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            "$RUNNER_TEMP/Synthetic.swift" -o "$fixture/PocketDiveFixture"
+          codesign --force --sign - "$fixture"
+          udid=$(xcrun simctl create "PocketDive-$(uuidgen)" \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation \
+            com.apple.CoreSimulator.SimRuntime.iOS-18-5)
+          trap 'xcrun simctl shutdown "$udid" || true; xcrun simctl delete "$udid" || true' EXIT
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          python3 -u -m evals.ocr_diagnostics.scenes "$udid" "$fixture"
+          # Compare local inference under different CPU allocations. Never
+          # use scored tasks for this diagnostic or cache any decisions.
+          echo "CPU count $(sysctl -n hw.ncpu)"
+          sysctl hw.memsize
+          PD_SIMULATOR_CPU=ios bash tools/start_local_planner.sh > "$tmp/planner-4.log" 2>&1 &
+          planner=$!
+          for threads in 4 1 2; do
+            if [[ "$threads" != 4 ]]; then
+              dir="$RUNNER_TEMP/pocket-model"
+              server=$(find "$dir" -type f -name llama-server | head -1)
+              "$server" --poll 0 --poll-batch 0 --no-mmap -m "$dir/model.gguf" --alias local-qwen --host 127.0.0.1 --port 8080 --ctx-size 2048 --threads "$threads" --threads-batch "$threads" --n-gpu-layers 0 --parallel 1 > "$tmp/planner-$threads.log" 2>&1 &
+              planner=$!
+            fi
+            for _ in {1..240}; do
+              if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+              kill -0 "$planner" || { tail -20 "$tmp/planner-$threads.log"; exit 1; }
+              sleep 2
+            done
+            curl -fsS --max-time 150 -H 'Content-Type: application/json' -d '{"model":"local-qwen","temperature":0,"max_tokens":12,"messages":[{"role":"system","content":"Choose one suitable word from the offered list and copy it."},{"role":"user","content":"Select a color. Options are red, square and round. Respond with a single word."}]}' http://127.0.0.1:8080/v1/chat/completions || true
+            kill "$planner" || true
+            wait "$planner" || true
+            echo "pd-threads $threads"
+            grep -E 'eval time|system_info|CPU :|total time|n_threads' "$tmp/planner-$threads.log" | tail -10 || true
+          done
+      - name: Install same Tesseract as the Intel test
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        id: native
+        with:
+          environment-name: pd-tools
+          create-args: -c conda-forge tesseract=5.5.6
+          init-shell: none
+          cache-environment: false
+          cache-downloads: false
+      - name: Check raw and corroborated words on the same platform
+        env:
+          NATIVE_ROOT: ${{ steps.native.outputs.environment-path }}
+          OMP_THREAD_LIMIT: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/tessdata/configs"
+          ln -s "$NATIVE_ROOT/bin/tesseract" "$RUNNER_TEMP/bin/tesseract"
+          export PATH="$RUNNER_TEMP/bin:$PATH" TESSDATA_PREFIX="$RUNNER_TEMP/tessdata"
+          python3 -m pip install -r requirements-icon.txt onnxruntime==1.23.2
+          python3 -m pip install --no-deps rapidocr==3.10.1
+          for lang in eng chi_sim; do
+            curl -fsSL --retry 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$lang.traineddata" -o "$TESSDATA_PREFIX/$lang.traineddata"
+          done
+          (
+            cd "$TESSDATA_PREFIX"
+            echo 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  chi_sim.traineddata' | shasum -a 256 -c -
+            echo '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  eng.traineddata' | shasum -a 256 -c -
+            printf 'tessedit_create_tsv 1\n' > configs/tsv
+          )
+          python3 -u - <<'PY'
+          import os
+          from pathlib import Path
+          from pocket_dive import decode_png, ocr
+          from ocr_rows import read_rows
+          from ocr_fallback import _bands, _COMPLETE, _EN_HEADING
+          import cv2, numpy as np
+          for p in sorted(Path(os.environ["RUNNER_TEMP"]).glob("V2??-?.png")):
+              f = decode_png(p.read_bytes(), in_process=True)
+              lang = "chi_sim" if p.stem.startswith("V202") else "eng"
+              rgb = np.frombuffer(f.rgb, np.uint8).reshape(f.height, f.width, 3)
+              boxes = _bands(rgb, np)
+              print("pd-words", p.stem, boxes, read_rows(rgb, boxes, _COMPLETE if lang == "chi_sim" else _EN_HEADING, cv2, np))
+              for mode in (3, None):
+                  print("pd-words", p.stem, mode, [(r["text"],r["confidence"],r["box"]) for r in ocr(f,lang,psm=mode)])
+          PY

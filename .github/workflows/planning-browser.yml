@@ -1,0 +1,82 @@
+name: Planning paired validation
+on:
+  push:
+    branches: [codex/planning-v2-ci-20261229]
+    paths: ['evals/planning_v2/**', '.github/workflows/planning-browser.yml', '*.py']
+permissions:
+  contents: read
+jobs:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [v2, v3, v4, v5, v6, v7, v8, v9, v10]
+    env:
+      PD_PLANNING_SET: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    container: python:3.12-trixie
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install reproducible browser and Chinese OCR dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ffmpeg tesseract-ocr fonts-liberation unzip libgomp1 git
+          python -m pip install -r requirements-icon.txt playwright==1.62.0
+          python -m pip install onnxruntime==1.23.2
+          python -m pip install --no-deps rapidocr==3.10.1
+          python -m playwright install --with-deps --only-shell chromium
+          curl -fsSL --retry 2 https://deb.debian.org/debian/pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20220127+repack1-1_all.deb -o "$RUNNER_TEMP/fonts.deb"
+          echo "4a2515eb6db3978b897fef9709ed0d2b1f4c6c4df4d83d6c4ef65f71f1b1f502  $RUNNER_TEMP/fonts.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/fonts.deb" "$RUNNER_TEMP/fonts"
+          mkdir -p /usr/local/share/fonts
+          cp "$RUNNER_TEMP"/fonts/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc /usr/local/share/fonts/
+          fc-cache -f
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata -o "$RUNNER_TEMP/chi_sim.traineddata"
+          echo "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  $RUNNER_TEMP/chi_sim.traineddata" | sha256sum -c -
+          cp "$RUNNER_TEMP/chi_sim.traineddata" /usr/share/tesseract-ocr/5/tessdata/
+          tesseract --version
+          fc-match 'Noto Sans CJK SC'
+      - name: Collect paired browser and model trials
+        env:
+          OMP_THREAD_LIMIT: '1'
+        run: |
+          set -euo pipefail
+          bash tools/start_local_planner.sh > "$RUNNER_TEMP/local-model.log" 2>&1 &
+          planner=$!
+          trap 'kill "$planner" 2>/dev/null || true' EXIT
+          for _ in {1..240}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+            kill -0 "$planner" || { tail -30 "$RUNNER_TEMP/local-model.log"; exit 1; }
+            sleep 2
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -m unittest evals.planning_v2.test_score
+          bash evals/planning_v2/run.sh "$PD_PLANNING_SET" receipts
+      - name: Report the raw synthetic trials including any failures
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in sorted(Path("receipts").glob("*.jsonl")):
+              for line in p.read_text().splitlines():
+                  print("pd-record", p.name, line)
+          PY
+          python3 -m evals.planning_v2.score receipts > receipts/rescored.json
+          cmp receipts/summary.json receipts/rescored.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: planning-${{ matrix.suite }}
+          path: receipts/
+          if-no-files-found: error
+          retention-days: 7

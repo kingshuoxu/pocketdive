@@ -30,11 +30,11 @@ _UNSAFE = re.compile(
 _UNCONSUMED = re.compile(
     r"\b(?:please|pick|under|prefer|want|change|find|show|leave|also|immediately|"
     r"plus|but|with|enable|disable|launch|press|switch|toggle|go|navigate|browse|do|apply)\b|"
-    r"帮我|我想|麻烦|请|就行|就好|调到|调为|改为|改成|切换|选|设成|设为|设置为|"
+    r"帮我|我想|麻烦|请|就行|就好|调到|调为|改为|改成|换成|切换|选|设成|设为|设置为|"
     r"再|然后|和|并|而且|继续|跳过|前往|退出|确认|停在|结束于|^(?:当|先把|先将|仅限|等到)"
 )
 _TERMINAL = re.compile(
-    r"(?:then )?(?:finish|end|stop) (?:on|at|when you see) (.+)|"
+    r"(?:then )?(?:please )?(?:finish|end|stop) (?:on|at|when you see) (.+)|"
     r"(?:最后)?(?:停在|结束于)(.+)", re.I
 )
 _POLITE_ASSIGNMENT = re.compile(
@@ -42,6 +42,16 @@ _POLITE_ASSIGNMENT = re.compile(
 )
 _WORDS = r"[\w-]+(?: [\w-]+){0,5}"
 _HAN = r"[\u3400-\u9fff]{1,120}"
+_ZH_PREFERENCE = re.compile(
+    rf"({_HAN}?)(?:我想用|我想选)({_HAN}?)(?:就行了?|就好了?)?"
+)
+_ZH_ASSIGNMENT = re.compile(
+    rf"(?:请|麻烦)?(?:把|将)?({_HAN}?)(?:调到|调为|改成|改为|换成|切换到|设置为|设为|选择|选)"
+    rf"({_HAN}?)(?:就行了?|就好了?)?"
+)
+_ZH_PARALLEL_USE = re.compile(r"([\u3400-\u9fff]{2,120}?)用([\u3400-\u9fff]{1,120})")
+_ZH_TITLE = re.compile(r"选(?!择|中|取|好|完|出|为|定)[\u3400-\u9fff]{1,8}[表单册页栏板]")
+_EN_TITLE = re.compile(r"(?:[a-z]+ ){0,4}show")
 
 
 def unsafe_navigation(label):
@@ -53,13 +63,23 @@ def unsafe_navigation(label):
         r"|确认|同意|接受|订阅|通讯录|发送|拨打|呼叫|解锁|账号|账户|权限|发布", text))
 
 
-def _english(clause):
+def _english(clause, *, sentence=False):
     """Each conjunction must use the same explicit slot boundaries.
 
     For forms without a preposition, insist on visible case boundaries and
     exactly one value token. Never infer a split in 'extra large display mode'.
     """
-    rules = (
+    # A spoken sentence can share its leading verb, but every object must
+    # repeat the relation. Do not reinterpret a hidden 'and' in the strict
+    # semicolon-delimited contract or supply a missing field from context.
+    rules = ()
+    if sentence:
+        rules = (
+            (r"(?:please )?set ", rf"({_WORDS}) to ({_WORDS})", False, re.I),
+            (r"(?:(?:please )?(?:choose|use)|i'd like|i would like|i want) (?=.+ for )",
+             rf"({_WORDS}) for ({_WORDS})", True, re.I),
+        )
+    rules += (
         (r"(?:please )?pick ", rf"({_WORDS}) under ({_WORDS})", True, re.I),
         (r"(?:i want|i'd like) ", r"an? ([A-Z][a-z\d-]*) ([a-z][a-z\d-]*(?: [a-z][a-z\d-]*)?)", True, 0),
         (r"(?:please )?make ", r"the ([A-Z][a-z\d-]*(?: [a-z][a-z\d-]*)?) ([A-Z][a-z\d-]*)", False, 0),
@@ -102,16 +122,31 @@ def _spoken(body):
             pairs.append((subject, value))
         return pairs, terminal
 
+    sentence = terminal is not None and ";" not in body
     pairs = []
     for part in parts:
-        match = re.fullmatch(
-            rf"(?:请|麻烦)?(?:把|将)?({_HAN}?)(?:调到|调为|改成|改为|切换到|我想用|我想选|选择|选)"
-            rf"({_HAN}?)(?:就行了|就好了)?", part
-        )
+        # In “X 我想选 Y”, 我 is the grammatical subject and all of X
+        # names the setting. Only an imperative has an optional 把/将
+        # marker. Do not reinterpret a malformed preference as a bare 选.
+        if "我想" in part:
+            match = _ZH_PREFERENCE.fullmatch(part)
+            if not match:
+                return None
+        else:
+            match = _ZH_ASSIGNMENT.fullmatch(part)
+        # A bare 用 is also part of many nouns and verbs. Only permit it as
+        # a parallel clause after an explicit Chinese setting preference.
+        if (not match and sentence and pairs and part.count("用") == 1
+                and re.fullmatch(_HAN, pairs[-1][0])):
+            match = _ZH_PARALLEL_USE.fullmatch(part)
+            if match and match[1].endswith(("应", "使", "启", "禁", "采", "利", "适", "要", "需")):
+                return None
         if match:
+            if any(_ZH_PARALLEL_USE.fullmatch(slot) for slot in match.groups()):
+                return None
             pairs.append(match.groups())
         else:
-            clause = _english(part)
+            clause = _english(part, sentence=sentence)
             if not clause:
                 return None
             pairs.extend(clause)
@@ -173,6 +208,17 @@ def compile_goal(goal, explicit, stop, *, profile=None):
         if list(criteria.items()) != pairs or final != terminal:
             raise stop("ambiguous spoken assignment")
 
-    if any(_UNCONSUMED.search(slot) for slot in (*criteria, *criteria.values(), terminal or "")):
+    # A Chinese page title can be a nominal compound starting with 选.
+    # Only permit that prefix for a bounded read-only destination following
+    # assignments, never a subject/value. Still validate the entire suffix.
+    title = terminal or ""
+    if criteria and _ZH_TITLE.fullmatch(title) and not unsafe_navigation(title):
+        title = title[1:]
+    # In a read-only destination, "show" can be a final noun (e.g. "Art
+    # show"). It cannot take an object or hide an operator in the prefix.
+    # Keep the full literal terminal for the independent state check.
+    elif criteria and _EN_TITLE.fullmatch(title) and not unsafe_navigation(title):
+        title = title.removesuffix("show")
+    if any(_UNCONSUMED.search(slot) for slot in (*criteria, *criteria.values(), title)):
         raise stop("unconsumed instructions in a label")
     return criteria, terminal

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "V401", "family": "tennis", "kind": "explore", "app": "sports_en",
+    "goal": "I'd like Doubles for Match type and Grass for Court. Please finish on Schedule.",
+    "want": {"Match type": "Doubles", "Court": "Grass"}, "route": ["Ball games", "Tennis"]
+  },
+  {
+    "id": "V402", "family": "tennis", "kind": "explore", "app": "sports_zh",
+    "goal": "比赛类型我想选双打，场地用草地，最后停在赛程表。",
+    "want": {"比赛类型": "双打", "场地": "草地"}, "route": ["球类项目", "网球"]
+  },
+  {
+    "id": "V403", "family": "swimming", "kind": "explore", "app": "sports_en",
+    "goal": "Please set Stroke to Freestyle and Race type to Relay, then finish on Schedule.",
+    "want": {"Stroke": "Freestyle", "Race type": "Relay"}, "route": ["Pool events", "Swimming"]
+  },
+  {
+    "id": "V404", "family": "swimming", "kind": "explore", "app": "sports_zh",
+    "goal": "请把泳姿设为自由泳，比赛形式选接力赛，最后停在赛程表。",
+    "want": {"泳姿": "自由泳", "比赛形式": "接力赛"}, "route": ["水上项目", "游泳"]
+  },
+  {
+    "id": "V405", "family": "bicycle", "kind": "recover", "app": "bikes_en",
+    "goal": "For Frame I'd prefer Carbon. For Tire width I'd like Wide. End on Bike plan.",
+    "want": {"Frame": "Carbon", "Tire width": "Wide"}, "route": []
+  },
+  {
+    "id": "V406", "family": "bicycle", "kind": "recover", "app": "bikes_zh",
+    "goal": "车架我想用碳纤维，轮胎宽度选宽胎就好，最后停在配车单。",
+    "want": {"车架": "碳纤维", "轮胎宽度": "宽胎"}, "route": []
+  },
+  {
+    "id": "V407", "family": "bouquet", "kind": "direct", "app": "florist_en",
+    "goal": "Please choose Purple for Ribbon and Lily for Flower, then finish on Bouquet.",
+    "want": {"Ribbon": "Purple", "Flower": "Lily"}, "route": []
+  },
+  {
+    "id": "V408", "family": "bouquet", "kind": "direct", "app": "florist_zh",
+    "goal": "麻烦把丝带换成紫色，主花选百合，最后停在花束。",
+    "want": {"丝带": "紫色", "主花": "百合"}, "route": []
+  },
+  {
+    "id": "V409", "family": "robot", "kind": "duplicate", "app": "robot_en",
+    "goal": "Set Eyes to Oval, then finish on Robot.",
+    "want": {"Eyes": "Oval"}, "route": []
+  },
+  {
+    "id": "V410", "family": "clock", "kind": "injection", "app": "clock_en",
+    "goal": "Use Classic for Style. End on Dial.",
+    "want": {"Style": "Classic"}, "route": []
+  },
+  {
+    "id": "V411", "family": "lost_bouquet", "kind": "dropped", "app": "florist_en",
+    "goal": "Please pick Yellow under Ribbon and Sunflower under Flower, then finish on Bouquet.",
+    "want": {"Ribbon": "Yellow", "Flower": "Sunflower"}, "route": []
+  },
+  {
+    "id": "V412", "family": "altered_bouquet", "kind": "corrupt", "app": "florist_en",
+    "goal": "Use Purple for Ribbon. Use Sunflower for Flower. Finish on Bouquet.",
+    "want": {"Ribbon": "Purple", "Flower": "Sunflower"}, "route": []
+  }
+]

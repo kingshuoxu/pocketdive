@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V413", "board": "Trip plan", "needs": ["City", "Country"],
+    "goal": "Please set City to Rome and Country to Italy, then finish on Trip plan.",
+    "options": {"City": ["Tokyo", "Rome"], "Country": ["Italy", "Japan"], "Transport": ["Bus", "Taxi"]},
+    "want": {"Country": "Italy", "City": "Rome"}
+  },
+  {
+    "id": "V414", "board": "行程表", "needs": ["城市", "国家"],
+    "goal": "请把城市设为罗马，国家选意大利，最后停在行程表。",
+    "options": {"国家": ["日本", "意大利"], "交通": ["出租车", "巴士"], "城市": ["罗马", "东京"]},
+    "want": {"国家": "意大利", "城市": "罗马"}
+  }
+]

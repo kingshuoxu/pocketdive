@@ -2,6 +2,8 @@
 import argparse
 import base64
 from dataclasses import dataclass
+from contextvars import ContextVar
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -76,13 +78,61 @@ def norm(px, length):
     return min(999, max(0, round(px * 999 / max(1, length - 1))))
 
 
-def ocr(frame, language, psm=None):
+_ocr_retry_deadline = ContextVar("ocr_retry_deadline", default=None)
+
+
+@contextmanager
+def serial_ocr_window(deadline):
+    """Only a serial re-observation may borrow time from this existing window."""
+    token = _ocr_retry_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _ocr_retry_deadline.reset(token)
+
+
+def _ocr_timeout():
+    deadline = _ocr_retry_deadline.get()
+    if deadline is None:
+        return 12
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(["tesseract", "stdin"], 0)
+    return min(20, remaining)
+
+
+_trial_reader = None
+
+
+@contextmanager
+def trial_ocr(language):
+    """For a single disposable worker process. Join recognition threads before exit."""
+    global _trial_reader
+    from pocketdive_routes.ocr_worker import Pair
+    if _trial_reader is not None:
+        raise RuntimeError("overlapping trial readers")
+    reader = Pair(language)
+    _trial_reader = reader
+    try:
+        yield reader
+    finally:
+        _trial_reader = None
+        reader.close()
+
+
+def _tsv(frame, language, psm):
+    if _trial_reader is not None:
+        return _trial_reader.read(frame, language, psm, _ocr_timeout())
     options = ["--psm", str(psm)] if psm is not None else []
     result = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, *options, "tsv"],
                             input=frame.ppm(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=12, check=True)
+                            timeout=_ocr_timeout(), check=True)
+    return result.stdout
+
+
+def ocr(frame, language, psm=None):
     tokens = []
-    for line in result.stdout.decode("utf-8", errors="replace").splitlines()[1:]:
+    for line in _tsv(frame, language, psm).decode("utf-8", errors="replace").splitlines()[1:]:
         fields = line.split("\t", 11)
         if len(fields) != 12 or fields[0] != "5" or not fields[11].strip():
             continue
@@ -99,7 +149,18 @@ def ocr(frame, language, psm=None):
             break
     if psm is None and "chi_sim" in language.split("+"):
         from ocr_fallback import recognize_chinese
-        return recognize_chinese(frame, tokens, ocr, norm)
+        if os.environ.get("PD_FIELD4_PIXEL_CELLS") == "1" and os.environ.get("PD_FIELD4_READ_ONLY_ROWS") == "1":
+            from pocketdive_routes.nested import recognize_panel
+            words = recognize_panel(frame, tokens, ocr, norm, recognize_chinese)
+        else:
+            words = recognize_chinese(frame, tokens, ocr, norm)
+        if os.environ.get("PD_FIELD4_READ_ONLY_ROWS") == "1":
+            from pocketdive_routes.rows import supplement
+            return supplement(frame, words, ocr, norm, tokens)
+        return words
+    if psm is None and language == "eng":
+        from ocr_english import recognize_english
+        return recognize_english(frame, tokens, ocr, norm)
     return tokens
 
 
@@ -270,12 +331,31 @@ class AmbiguousVisualTarget(RuntimeError):
     """Independent lossless evidence suggests more than one eligible location."""
 
 
-def decode_png(png):
+def decode_png(png, *, in_process=False):
     if not png.startswith(b"\x89PNG\r\n\x1a\n") or not 33 <= len(png) <= 24_000_000:
         raise ValueError("invalid device screenshot")
     width,height = struct.unpack(">II",png[16:24])
     if not (width > 0 and height > 0 and width*height <= MAX_PIXELS):
         raise ValueError("unsupported screenshot dimensions")
+    # Appium produces full-resolution RGB or opaque RGBA PNGs. Avoid
+    # starting a video decoder for each still on a busy simulator host.
+    # Reject malformed or translucent captures. Keep the original decoder
+    # for less common formats and installations without OpenCV.
+    if in_process and png[8:16] == b"\0\0\0\rIHDR" and png[24:26] in (b"\x08\x02",b"\x08\x06"):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            pass
+        else:
+            try:
+                pixels = cv2.imdecode(np.frombuffer(png,dtype=np.uint8),cv2.IMREAD_UNCHANGED)
+            except cv2.error as exc:
+                raise ValueError("invalid iOS PNG") from exc
+            if (pixels is None or pixels.shape not in ((height,width,3),(height,width,4))
+                    or pixels.dtype!=np.uint8 or (pixels.shape[2]==4 and not np.all(pixels[:,:,3]==255))):
+                raise ValueError("incomplete or translucent iOS PNG")
+            return Frame(width,height,cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB).tobytes())
     image = subprocess.run(decoder("pipe:0",False),check=True,input=png,stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE,timeout=8).stdout
     from io import BytesIO
@@ -358,13 +438,19 @@ class IOSTestDevice:
             raise RuntimeError("iOS foreground is not the selected test app; stopping")
 
     def screenshot(self):
+        return self.timed_screenshot()[1]
+
+    def timed_screenshot(self):
         self.assert_foreground()
+        # As on Android, preflight precedes acquisition. Decode and
+        # postflight count toward frame age.
+        started = time.monotonic()
         value=self.request("/screenshot",timeout=12,cap=32_100_000)
         if not isinstance(value,str):
             raise ValueError("invalid Appium screenshot response")
-        frame=self.timed("screenshot_decode",lambda:decode_png(base64.b64decode(value,validate=True)))
+        frame=self.timed("screenshot_decode",lambda:decode_png(base64.b64decode(value,validate=True),in_process=True))
         self.assert_foreground()
-        return frame
+        return started,frame
 
     def guard_input(self, frame, action, *, deadline=None, allow_swipe=False, alternate_frame=None, alternate_frames=()):
         """Apply the same final full-frame check to pointer and element taps."""
@@ -750,6 +836,8 @@ def codec_agrees(video, still):
     if (video.width, video.height) != (still.width, still.height):
         return False
     pixels = video.width * video.height
+    if pixels > 0 and len(video.rgb) == pixels * 3 and video.rgb == still.rgb:
+        return True
     stride = 3 * max(1, pixels // 24000)
     samples = range(0, len(video.rgb), stride)
     if not samples:
@@ -779,6 +867,9 @@ def check_lossless_target(args, still, action, *, previous_native_ocr=None):
         words=previous_native_ocr.words
     else:
         words=ocr(still,args.lang)
+    if any(t.get("readback_only") and label_key(args.target_text) in
+           t.get("veto_labels", [label_key(t["text"])]) for t in words):
+        raise RuntimeError("readback-only heading cannot authorize a gesture")
     if "chi_sim" in args.lang.split("+"):
         # A sparse-only retry cannot override a weak or conflicting row from
         # the independently captured, lossless Chinese observation.
@@ -810,6 +901,12 @@ def check_lossless_target(args, still, action, *, previous_native_ocr=None):
     longer_labels = [label.box for label in native_labels
                      if key.isascii() and label.confidence >= 80 and label.text != key
                      and f" {key} " in f" {label.text} "]
+    if "chi_sim" in args.lang.split("+") and re.fullmatch(r"[\u3400-\u9fff]{2,}", key):
+        verified = {(tuple(t["box"]), t["text"]) for t in words
+                    if t.get("verified_han_row") or key in t.get("verified_han_mentions", ())}
+        longer_labels.extend(label.box for label in native_labels
+                             if (label.box, label.text) in verified and label.confidence >= 90
+                             and len(label.text) > len(key) and label.text.count(key) == 1)
     if any(has_visual_twin(still, label.box, point, region, longer_labels) for label in evidence):
         raise AmbiguousVisualTarget()
 

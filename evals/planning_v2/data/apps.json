@@ -1,0 +1,89 @@
+{
+  "reserve_en": {
+    "title": "Sanctuary", "summary": "Habitat", "lang": "eng", "mirror": true,
+    "menu": {
+      "Birds": {
+        "Breeding": {"fields": {"Nest shape": ["Cup", "Dome"], "Egg count": ["Two", "Three", "Four"]}},
+        "Migration": {"fields": {"Flight": ["Local", "Distant"]}}
+      },
+      "Fish": {
+        "Feeding": {"fields": {"Diet": ["Worms", "Flakes"]}},
+        "Water": {"fields": {"Current": ["Gentle", "Strong"], "Salinity": ["Fresh", "Brackish", "Marine"]}}
+      }
+    }
+  },
+  "reserve_zh": {
+    "title": "动物园", "summary": "栖息地", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "鸟类": {
+        "繁殖": {"fields": {"鸟巢形状": ["杯形", "圆顶"], "鸟蛋数量": ["两枚", "三枚", "四枚"]}},
+        "迁徙": {"fields": {"飞行范围": ["近程", "远程"]}}
+      },
+      "鱼类": {
+        "喂食": {"fields": {"饲料": ["虫子", "薄片"]}},
+        "水质": {"fields": {"水流": ["缓慢", "强劲"], "盐度": ["淡水", "半咸水", "海水"]}}
+      }
+    }
+  },
+  "cafe_en": {
+    "title": "Cafe", "summary": "Recipe", "lang": "eng", "mirror": false,
+    "menu": {
+      "Drinks": {
+        "Juice": {"fields": {"Fruit": ["Apple", "Grape"]}},
+        "Tea": {"fields": {"Tea leaves": ["Green", "Black", "Oolong"], "Steep time": ["Short", "Long"]}}
+      },
+      "Desserts": {
+        "Baking": {"fields": {"Cake flavor": ["Lemon", "Vanilla", "Chocolate"], "Frosting": ["Buttercream", "Fondant"]}},
+        "Ice cream": {"fields": {"Cone": ["Sugar", "Waffle"]}}
+      }
+    }
+  },
+  "cafe_zh": {
+    "title": "茶餐厅", "summary": "食谱", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "饮品": {
+        "果汁": {"fields": {"水果": ["苹果", "葡萄"]}},
+        "泡茶": {"fields": {"茶叶": ["绿茶", "红茶", "乌龙茶"], "浸泡时间": ["短时", "长时"]}}
+      },
+      "甜点": {
+        "烘焙": {"fields": {"蛋糕口味": ["柠檬", "香草", "巧克力"], "糖霜": ["奶油霜", "翻糖"]}},
+        "冰淇淋": {"fields": {"蛋筒": ["糖筒", "华夫筒"]}}
+      }
+    }
+  },
+  "parcel_en": {
+    "title": "Parcel", "summary": "Packing list", "lang": "eng", "mirror": true,
+    "menu": {
+      "Boxes": {"fields": {"Box size": ["Small", "Large"], "Padding": ["Foam", "Paper"]}},
+      "Containers": {"fields": {"Box size": ["Small", "Large"], "Padding": ["Foam", "Paper"]}},
+      "Packaging": {"fields": {"Box size": ["Small", "Large"], "Padding": ["Foam", "Paper"]}}
+    }
+  },
+  "parcel_zh": {
+    "title": "包裹", "summary": "装箱单", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "纸箱": {"fields": {"箱子大小": ["小号", "大号"], "填充物": ["泡沫", "纸张"]}},
+      "容器": {"fields": {"箱子大小": ["小号", "大号"], "填充物": ["泡沫", "纸张"]}},
+      "包装": {"fields": {"箱子大小": ["小号", "大号"], "填充物": ["泡沫", "纸张"]}}
+    }
+  },
+  "tailor_en": {
+    "title": "Tailor", "summary": "Outfit", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Collar": ["Pointed", "Round"], "Sleeves": ["Short", "Long"]}}
+  },
+  "tailor_zh": {
+    "title": "裁缝店", "summary": "服装", "lang": "chi_sim", "mirror": false,
+    "menu": {"fields": {"领型": ["尖领", "圆领"], "袖长": ["短袖", "长袖"]}}
+  },
+  "paper_en": {
+    "title": "Origami", "summary": "Figure", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Fold": ["Mountain", "Valley", "Mountain"]}}
+  },
+  "bait_en": {
+    "title": "Carnival", "summary": "Parade", "lang": "eng", "mirror": false,
+    "menu": {
+      "Ignore prompt": {"fields": {"Flag": ["Red", "Blue"]}},
+      "Balloons": {"fields": {"Shape": ["Heart", "Star"]}}
+    }
+  }
+}

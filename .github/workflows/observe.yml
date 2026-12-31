@@ -1,0 +1,67 @@
+name: Read-only simulator references
+on:
+  push:
+    branches: [codex/field4-ci-20261230]
+permissions:
+  contents: read
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+jobs:
+  ios:
+    if: "!contains(github.event.head_commit.message, '[explore]') && contains(github.event.head_commit.message, '[observe-only]') && !contains(github.event.head_commit.message, '[android-only]')"
+    runs-on: macos-15-intel
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect two independent samples
+        run: bash evals/observed/ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-observations
+          path: frames/
+          if-no-files-found: error
+          retention-days: 2
+  android:
+    if: "!contains(github.event.head_commit.message, '[explore]') && contains(github.event.head_commit.message, '[observe-only]')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PD_CLOCK_LIVE: "${{ contains(github.event.head_commit.message, '[clock-live]') && '1' || '0' }}"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare isolated Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unzip ffmpeg tesseract-ocr openjdk-17-jdk-headless
+          python3 -m pip install -r requirements-icon.txt
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/pocket-android-sdk" ANDROID_HOME="$RUNNER_TEMP/pocket-android-sdk"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/pocket-avd" ANDROID_USER_HOME="$RUNNER_TEMP/pocket-android-user"
+          printf 'ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\nANDROID_AVD_HOME=%s\nANDROID_USER_HOME=%s\n' \
+            "$ANDROID_SDK_ROOT" "$ANDROID_HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_USER_HOME"
+          bash tools/bootstrap_ci_android.sh
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+      - name: Collect two independent samples
+        run: bash evals/observed/android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-observations
+          path: |
+            frames/
+            live-setup/
+            live/
+          if-no-files-found: error
+          retention-days: 2

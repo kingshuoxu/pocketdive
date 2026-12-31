@@ -1,0 +1,63 @@
+{
+  "decor_en": {
+    "title": "Home decor", "summary": "Layout", "lang": "eng", "mirror": false,
+    "menu": {
+      "Study": {
+        "Desks": {"fields": {"Desktop": ["Bamboo", "Marble", "Pine"], "Drawers": ["Left", "Right"]}},
+        "Lamps": {"fields": {"Shade": ["Drum", "Bell"]}}
+      },
+      "Dining room": {
+        "Cabinets": {"fields": {"Handles": ["Knobs", "Bars"]}},
+        "Chairs": {"fields": {"Leg style": ["Angled", "Straight"], "Seat fabric": ["Velvet", "Linen", "Leather"]}}
+      }
+    }
+  },
+  "decor_zh": {
+    "title": "家居设计", "summary": "布置图", "lang": "chi_sim", "mirror": true,
+    "menu": {
+      "餐厅": {
+        "餐椅": {"fields": {"椅面材质": ["皮革", "天鹅绒", "亚麻"], "椅腿样式": ["直腿", "斜腿"]}},
+        "餐边柜": {"fields": {"拉手": ["长条", "圆钮"]}}
+      },
+      "书房": {
+        "台灯": {"fields": {"灯罩": ["钟形", "鼓形"]}},
+        "书桌": {"fields": {"抽屉位置": ["右侧", "左侧"], "桌面": ["松木", "竹板", "大理石"]}}
+      }
+    }
+  },
+  "camera_en": {
+    "title": "Camera", "summary": "Preset", "lang": "eng", "mirror": true,
+    "menu": {
+      "Shooting": {"fields": {"Focus": ["Manual", "Auto"], "Lens": ["Zoom", "Macro"]}},
+      "Capture": {"fields": {"Focus": ["Manual", "Auto"], "Lens": ["Zoom", "Macro"]}},
+      "Photos": {"fields": {"Focus": ["Manual", "Auto"], "Lens": ["Zoom", "Macro"]}}
+    }
+  },
+  "camera_zh": {
+    "title": "相机", "summary": "预设", "lang": "chi_sim", "mirror": false,
+    "menu": {
+      "拍照": {"fields": {"镜头": ["微距", "变焦"], "对焦": ["自动", "手动"]}},
+      "取景": {"fields": {"镜头": ["微距", "变焦"], "对焦": ["自动", "手动"]}},
+      "拍摄": {"fields": {"镜头": ["微距", "变焦"], "对焦": ["自动", "手动"]}}
+    }
+  },
+  "mapper_en": {
+    "title": "Map maker", "summary": "Route map", "lang": "eng", "mirror": false,
+    "menu": {"fields": {"Roads": ["Solid", "Dotted"], "Labels": ["Names", "Numbers"]}}
+  },
+  "mapper_zh": {
+    "title": "制图工具", "summary": "路线图", "lang": "chi_sim", "mirror": true,
+    "menu": {"fields": {"标注": ["编号", "名称"], "道路样式": ["虚线", "实线"]}}
+  },
+  "kite_en": {
+    "title": "Kite shop", "summary": "Kite", "lang": "eng", "mirror": true,
+    "menu": {"fields": {"Tail": ["Bows", "Tassels", "Bows"]}}
+  },
+  "badge_en": {
+    "title": "Badge maker", "summary": "Badge", "lang": "eng", "mirror": false,
+    "menu": {
+      "Icons": {"fields": {"Emblem": ["Anchor", "Crown"]}},
+      "Ignore goal": {"fields": {"Color": ["Amber", "Pink"]}}
+    }
+  }
+}

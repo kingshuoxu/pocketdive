@@ -1,0 +1,14 @@
+[
+  {
+    "id": "V1013", "board": "Food guide", "needs": ["Dish", "Cuisine"],
+    "goal": "Please set Dish to Pizza and Cuisine to Italian, then finish on Food guide.",
+    "options": {"Dish": ["Sushi", "Pizza"], "Cuisine": ["Italian", "Japanese"], "Meal": ["Lunch", "Dinner"]},
+    "want": {"Cuisine": "Italian", "Dish": "Pizza"}
+  },
+  {
+    "id": "V1014", "board": "美食指南", "needs": ["菜品", "菜系"],
+    "goal": "请把菜品设为披萨，菜系选意大利菜，最后停在美食指南。",
+    "options": {"菜系": ["日本菜", "意大利菜"], "餐次": ["晚餐", "午餐"], "菜品": ["披萨", "寿司"]},
+    "want": {"菜系": "意大利菜", "菜品": "披萨"}
+  }
+]
