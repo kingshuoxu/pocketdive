@@ -299,16 +299,22 @@ class LocalPlanner:
         self.criteria={}
         self.completed=set()
 
-    def _call(self,policy,state,frame=None,output=96,*,choices=None):
+    def _call(self,policy,state,frame=None,output=96,*,choices=None,deadline=None):
         if self.selection_policy=="rules":
             raise SafeStop("offline policy cannot call a model")
         if self.calls>=self.max_calls:
             raise SafeStop("planner call budget exhausted")
         timeout = 45
+        if deadline is not None:
+            # Bounded text inference can share a CPU with a simulator. This
+            # opt-in never grants a fresh task budget or retries a request.
+            timeout = min(120, deadline - time.monotonic())
+            if timeout <= 0:
+                raise SafeStop("task deadline reached before inference")
         if self.actions and choices is not None:
             # A local CPU planner can share the machine with a simulator.
             # Never grant a fresh task budget on a second opinion.
-            timeout = 120
+            timeout = min(timeout,120) if deadline is not None else 120
             if self.actions.deadline is not None:
                 timeout = min(timeout, self.actions.deadline - time.monotonic())
                 if timeout <= 0:

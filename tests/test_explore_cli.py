@@ -97,6 +97,27 @@ class BYOMTests(unittest.TestCase):
             with self.subTest(provider=provider), self.assertRaises(ValueError):
                 LocalPlanner(url, 'm', provider=provider)
 
+    def test_inference_timeout_uses_remaining_task_budget(self):
+        for remaining, expected in ((35,35), (300,120)):
+            response=Mock()
+            response.__enter__=Mock(return_value=io.BytesIO(json.dumps({
+                'choices':[{'message':{'content':'{"target":"Reading mode","match":"title"}'}}]}).encode()))
+            response.__exit__=Mock(return_value=False)
+            with patch('autonomous.request.build_opener') as factory, patch('autonomous.time.monotonic',return_value=100):
+                factory.return_value.open.return_value=response
+                planner=LocalPlanner('http://127.0.0.1:8080/v1','m')
+                planner._call('policy','state',deadline=100+remaining)
+                self.assertEqual(factory.return_value.open.call_args.kwargs['timeout'],expected)
+                self.assertEqual(factory.return_value.open.call_count,1)
+
+    def test_expired_inference_budget_cannot_open_transport(self):
+        with patch('autonomous.request.build_opener') as factory, patch('autonomous.time.monotonic',return_value=100):
+            planner=LocalPlanner('http://127.0.0.1:8080/v1','m')
+            with self.assertRaisesRegex(Exception,'task deadline reached'):
+                planner._call('policy','state',deadline=99)
+            factory.return_value.open.assert_not_called()
+            self.assertEqual(planner.calls,0)
+
     def test_legacy_hint_defaults_and_veto_still_work(self):
         planner = SimpleNamespace(actions=SimpleNamespace(deadline=None), calls=0, vision_calls=0, usage={})
         def call(*args, **kwargs):
