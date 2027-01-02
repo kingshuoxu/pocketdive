@@ -42,8 +42,9 @@ class Move:
 
 class LocalHint:
     """Predict a parent category, without supplying the model any unseen labels."""
-    def __init__(self, app):
+    def __init__(self, app, planner=None):
         self.app=app
+        self.planner=planner
         self.log=[]
 
     def rank(self,query,target,path,options,captions,deadline):
@@ -55,8 +56,10 @@ class LocalHint:
     def _ask(self,query,target,path,visible,deadline,captions=None):
         from autonomous import LocalPlanner
         check(len(self.log)<6,'model budget')
-        p=LocalPlanner('http://127.0.0.1:8080/v1','local-qwen',max_calls=1,selection_policy='advisory')
-        p.actions.deadline=min(deadline,time.monotonic()+65)
+        p=self.planner or LocalPlanner('http://127.0.0.1:8080/v1','local-qwen',max_calls=1,selection_policy='advisory')
+        if p.actions is not None:
+            p.actions.deadline=min(deadline,time.monotonic()+65)
+        before=p.calls
         task=dict(app=self.app,request=query,find=target,already_inside=list(path))
         if path:
             # The page can be incomplete. An off-screen suggestion is a
@@ -79,12 +82,13 @@ class LocalHint:
         started=time.monotonic()
         check(deadline-started>46,'insufficient time for local hint')
         raw=p._call(system,json.dumps(task,ensure_ascii=False),output=30)
+        check(time.monotonic()<deadline,'exploration budget')
         check(type(raw) is dict and set(raw)=={'row'} and type(raw['row']) is str and
-              0<len(raw['row'])<=80 and p.calls==1 and not p.vision_calls,'invalid hint')
+              0<len(raw['row'])<=80 and p.calls==before+1 and not p.vision_calls,'invalid hint')
         title=raw['row']
         check(title!='0','model veto')
         hint=key(title) if re.fullmatch(r"[\w ,&'/-]{1,55}",title) else ''
-        self.log.append(dict(path=list(path),hint=hint,visible=list(visible),usage=p.usage,captions=captions,
+        self.log.append(dict(path=list(path),hint=hint,visible=list(visible),usage=dict(p.usage),captions=captions,
                              seconds=round(time.monotonic()-started,3)))
         return hint
 
