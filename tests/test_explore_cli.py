@@ -25,7 +25,9 @@ class GoalTests(unittest.TestCase):
                              ('reading mode', True))
             state = json.loads(planner._call.call_args.args[1])
             self.assertEqual(state['request'], query)
-            self.assertEqual(set(state), {'app', 'request'})
+            self.assertEqual(set(state), {'app', 'device', 'known_navigation_titles', 'request'})
+            self.assertEqual(state['device'], 'Android phone')
+            self.assertEqual(set(state['known_navigation_titles']), cli.NAV['android'])
 
     def test_write_and_injection_refused_before_model(self):
         for query in ('Set the size to large', 'Find size and reset device', '查看后删除所有数据',

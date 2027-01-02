@@ -9,7 +9,43 @@ env:
   OMP_THREAD_LIMIT: '1'
   OPENBLAS_NUM_THREADS: '1'
 jobs:
+  model-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r requirements-icon.txt
+      - name: Check bilingual phone goals with the real model
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/start_local_planner.sh > "$RUNNER_TEMP/intent-model.log" 2>&1 &
+          model_pid=$!
+          trap 'kill "$model_pid" 2>/dev/null || true' EXIT
+          for _ in {1..270}; do
+            kill -0 "$model_pid"
+            if curl -fs --max-time 3 http://127.0.0.1:8080/health >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:8080/health
+          grep 'Verified Qwen3-4B-Instruct-2507 Q4_K_M' "$RUNNER_TEMP/intent-model.log"
+          python3 -B -u -m tools.explore_cli_intent_check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bilingual-intent-contracts
+          path: |
+            intent-evidence/
+            ${{ runner.temp }}/intent-model.log
+          if-no-files-found: error
+          retention-days: 7
   android:
+    needs: model-contract
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -49,6 +85,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   ios:
+    needs: model-contract
     timeout-minutes: 60
     runs-on: macos-15-intel
     env:
