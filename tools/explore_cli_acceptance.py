@@ -143,6 +143,7 @@ def run_cases(app, restart, extra, root, gateway):
             proc = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   text=True, timeout=480)
             (root/(uid+'.log')).write_text(proc.stdout)
+            print(proc.stdout, end='', flush=True)
             row.update(exit_code=proc.returncode, seconds=round(time.monotonic()-start,2))
             check(proc.returncode == 0, 'CLI process did not succeed: '+uid)
             result = json.loads((root/uid/'result.json').read_text())

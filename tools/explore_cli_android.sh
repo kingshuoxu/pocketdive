@@ -16,6 +16,13 @@ done
 kill -0 "$pid"
 [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 adb -s emulator-5554 shell wm dismiss-keyguard
+# The reviewed Settings observer uses MenuWitness when UIAutomator cannot
+# reach idle (including animated pages). Install the existing witness unchanged.
+dir="$RUNNER_TEMP/menu-witness"
+mkdir "$dir"
+cp tests/android/build.sh evals/explore/witness/* "$dir/"
+bash "$dir/build.sh" "$dir/app"
+adb -s emulator-5554 install --no-streaming "$dir/app/fixture.apk"
 # Only source the existing model launcher, never the frozen test runner.
 source evals/explore/planner.sh
 trap cleanup EXIT

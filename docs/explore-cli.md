@@ -10,7 +10,7 @@
 
 | 应用参数 | 受审环境 | 启动前要求 |
 | --- | --- | --- |
-| `android` | API 28 Android 模拟器，480×800，英文系统设置 | 用普通入口打开系统设置；默认 `emulator-5554`，可用 `--serial` 选择其他模拟器 |
+| `android` | API 28 Android 模拟器，480×800，英文系统设置与现有受审 MenuWitness | 用普通入口打开系统设置；默认 `emulator-5554`，可用 `--serial` 选择其他模拟器 |
 | `clock` | 同版 Android 模拟器，现有受审 Fossify Clock APK 与 MenuWitness | 固定 `emulator-5554`；沿用既有启动、APK 摘要和弹窗 UID 校验 |
 | `ios` | iOS 18.5 模拟器，750×1334，英文系统设置 | 普通入口打开设置；提供现有 `--ios-session`，Appium 默认回环 `http://127.0.0.1:4723` |
 
