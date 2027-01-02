@@ -38,7 +38,7 @@ class GoalTests(unittest.TestCase):
             model._call.assert_not_called()
 
     def test_refusal_malformed_action_and_extra_fields(self):
-        for value in ({'refuse': True}, None, [], {'target':'Reading mode','match':'tap'},
+        for value in ({'refuse': True}, None, [], {'target':'Reading mode','match':'tap'}, {'target':'Reading mode','match':'preview'},
                       {'target':'阅读模式','match':'row'}, {'target':'Reading mode','match':[]},
                       {'target':'Reading mode','match':'row','x':150},
                       {'target':'http://host','match':'row'}, {'target':42,'match':'row'}):
@@ -91,6 +91,8 @@ class BYOMTests(unittest.TestCase):
             with self.assertRaisesRegex(Exception, 'call budget'):
                 hint('Find Reading mode', target, ('display',), ('one','two'), deadline)
             self.assertEqual(len(requests), 2)
+            self.assertEqual(json.loads(requests[0].data)['response_format']['json_schema']['schema'], cli.GOAL_SCHEMA)
+            self.assertEqual(json.loads(requests[1].data)['response_format'], {'type':'json_object'})
 
     def test_existing_https_and_loopback_validation_reused(self):
         for provider, url in [('local','http://remote.example:8080/v1'),
@@ -119,6 +121,39 @@ class BYOMTests(unittest.TestCase):
                 planner._call('policy','state',deadline=99)
             factory.return_value.open.assert_not_called()
             self.assertEqual(planner.calls,0)
+
+    def test_prompt_only_transport_keeps_independent_goal_validation(self):
+        response=Mock()
+        response.__enter__=Mock(return_value=io.BytesIO(json.dumps({
+            'choices':[{'message':{'content':'{"target":"Display size","match":"preview"}'}}]}).encode()))
+        response.__exit__=Mock(return_value=False)
+        with patch('autonomous.request.build_opener') as factory:
+            factory.return_value.open.return_value=response
+            planner=LocalPlanner('http://127.0.0.1:8080/v1','m',json_mode='prompt-only')
+            with self.assertRaisesRegex(Stop,'invalid or refused destination'):
+                cli.resolve_goal('Find display size','android',planner,time.monotonic()+125)
+            payload=json.loads(factory.return_value.open.call_args.args[0].data)
+            self.assertNotIn('response_format',payload)
+            self.assertEqual(factory.return_value.open.call_count,1)
+
+    def test_structured_goal_rejects_duplicate_fields(self):
+        response=Mock()
+        response.__enter__=Mock(return_value=io.BytesIO(json.dumps({
+            'choices':[{'message':{'content':'{"target":"Zoom","target":"About","match":"title"}'}}]}).encode()))
+        response.__exit__=Mock(return_value=False)
+        with patch('autonomous.request.build_opener') as factory:
+            factory.return_value.open.return_value=response
+            planner=LocalPlanner('http://127.0.0.1:8080/v1','m')
+            with self.assertRaisesRegex(Exception,'duplicate field'):
+                cli.resolve_goal('Find About','ios',planner,time.monotonic()+125)
+            self.assertEqual(factory.return_value.open.call_count,1)
+
+    def test_conflicting_response_contracts_never_open_transport(self):
+        with patch('autonomous.request.build_opener') as factory:
+            planner=LocalPlanner('http://127.0.0.1:8080/v1','m')
+            with self.assertRaisesRegex(Exception,'conflicting structured'):
+                planner._call('policy','state',choices=['1'],response_schema=cli.GOAL_SCHEMA)
+            factory.return_value.open.assert_not_called()
 
     def test_legacy_hint_defaults_and_veto_still_work(self):
         planner = SimpleNamespace(actions=SimpleNamespace(deadline=None), calls=0, vision_calls=0, usage={})

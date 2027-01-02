@@ -299,11 +299,13 @@ class LocalPlanner:
         self.criteria={}
         self.completed=set()
 
-    def _call(self,policy,state,frame=None,output=96,*,choices=None,deadline=None):
+    def _call(self,policy,state,frame=None,output=96,*,choices=None,deadline=None,response_schema=None):
         if self.selection_policy=="rules":
             raise SafeStop("offline policy cannot call a model")
         if self.calls>=self.max_calls:
             raise SafeStop("planner call budget exhausted")
+        if choices is not None and response_schema is not None:
+            raise SafeStop("conflicting structured response contracts")
         timeout = 45
         if deadline is not None:
             # Bounded text inference can share a CPU with a simulator. This
@@ -348,6 +350,9 @@ class LocalPlanner:
                       "properties":{"choice":{"type":"string","enum":[*choices, self.decline_id]}}}
             payload["response_format"] = {"type":"json_schema",
                 "json_schema":{"name":"menu_choice","strict":True,"schema":schema}}
+        if response_schema is not None:
+            payload["response_format"] = {"type":"json_schema",
+                "json_schema":{"name":"text_contract","strict":True,"schema":response_schema}}
         if self.json_mode=="prompt-only":
             payload.pop("response_format",None)
         if self.key:
@@ -359,9 +364,10 @@ class LocalPlanner:
             body=response.read(1_000_001)
         if len(body)>1_000_000:
             raise SafeStop("planner response exceeds bound")
-        hook = _action_object if choices is not None else None
+        structured = choices is not None or response_schema is not None
+        hook = _action_object if structured else None
         parsed=json.loads(body, object_pairs_hook=hook)
-        if choices is not None and (not isinstance(parsed, dict)
+        if structured and (not isinstance(parsed, dict)
                 or not isinstance(parsed.get("choices"), list) or len(parsed["choices"]) != 1):
             raise SafeStop("expected one model action")
         for k,v in parsed.get("usage",{}).items():
